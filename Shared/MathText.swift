@@ -33,11 +33,21 @@ enum MathText {
             }
             return nil
         }
-        func take(_ from: Int, _ end: Int, open: Int, close: Int, display: Bool) {
-            let latex = String(chars[from + open..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Shell and regex text is full of dollars and escaped parentheses, so a formula must stand
+        // apart from the word before and after it and hold no quote or escaped space.
+        func take(_ from: Int, _ end: Int, open: Int, close: Int, display: Bool) -> Bool {
+            let before = from > 0 ? chars[from - 1] : " ", after = end + close < chars.count ? chars[end + close] : " "
+            let body = String(chars[from + open..<end])
+            if before.isLetter || before.isNumber || "\"'/=:{$_".contains(before)
+                || after.isLetter || after.isNumber || "\"'/{($_".contains(after)
+                || body.contains("\"") || body.contains("\\ ") {
+                return false
+            }
+            let latex = body.trimmingCharacters(in: .whitespacesAndNewlines)
             formulas.append(Formula(latex: latex, display: display, source: String(chars[from..<end + close])))
             out += "\(Self.open)\(formulas.count - 1)\(Self.close)"
             index = end + close
+            return true
         }
         while index < chars.count {
             let char = chars[index]
@@ -67,25 +77,23 @@ enum MathText {
             }
             if char == "\\", index + 1 < chars.count {
                 let next = chars[index + 1]
-                if next == "[" || next == "(", let end = find(next == "[" ? "\\]" : "\\)", from: index + 2, line: next == "(") {
-                    take(index, end, open: 2, close: 2, display: next == "[")
-                } else {
-                    out += String(chars[index...index + 1])
-                    index += 2
+                if next == "[" || next == "(", let end = find(next == "[" ? "\\]" : "\\)", from: index + 2, line: next == "("),
+                   take(index, end, open: 2, close: 2, display: next == "[") {
+                    continue
                 }
+                out += String(chars[index...index + 1])
+                index += 2
                 continue
             }
             if char == "$" {
-                if starts("$$", at: index), let end = find("$$", from: index + 2, line: false), end > index + 2 {
-                    take(index, end, open: 2, close: 2, display: true)
+                if starts("$$", at: index), let end = find("$$", from: index + 2, line: false), end > index + 2,
+                   take(index, end, open: 2, close: 2, display: true) {
                     continue
                 }
-                // As pandoc reads it, so "costs $5 and $10" stays text: no space inside either
-                // dollar, and no digit right after the closing one.
+                // As pandoc reads it, so "costs $5 and $10" stays text: no space inside either dollar.
                 if index + 1 < chars.count, !chars[index + 1].isWhitespace, chars[index + 1] != "$",
                    let end = find("$", from: index + 1, line: true), !chars[end - 1].isWhitespace,
-                   end + 1 >= chars.count || !chars[end + 1].isNumber {
-                    take(index, end, open: 1, close: 1, display: false)
+                   take(index, end, open: 1, close: 1, display: false) {
                     continue
                 }
             }
