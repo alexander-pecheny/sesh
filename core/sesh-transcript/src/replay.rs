@@ -242,10 +242,9 @@ fn relocate(pane: &Value, moved: &mut HashMap<String, PathBuf>, work: &Path) -> 
     let path = session["path"].as_str().or((session["kind"] == "path").then(|| session["value"].as_str()).flatten());
     if let Some(path) = path.map(str::to_string) {
         let local = local(moved, work, &path).to_string_lossy().into_owned();
+        // By path, not id, so a Transcript not written yet is never looked for under $HOME.
         pane["agent_session"]["path"] = local.clone().into();
-        if pane["agent_session"]["kind"] == "path" {
-            pane["agent_session"]["value"] = local.into();
-        }
+        (pane["agent_session"]["kind"], pane["agent_session"]["value"]) = ("path".into(), local.into());
     }
     pane
 }

@@ -2,14 +2,14 @@
 //! as Conversation lines. `follow` prints them; the follower writes them to the Session log.
 
 use std::hash::{Hash as _, Hasher as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::reconcile::{Reconciler, Shown};
 use crate::screen::{Login, Menu, View};
-use crate::agent::{transcript_path, Agent};
+use crate::agent::{transcript_under, Agent};
 use crate::{Entry, Transcript, PROTOCOL};
 
 /// While a session's Transcript cannot be found, look again every this many polls.
@@ -168,6 +168,8 @@ pub struct Follower {
     menu: Option<String>,
     /// When an idle screen was last read for a menu.
     looked: Option<Instant>,
+    /// Where the Agents keep their Transcripts.
+    home: PathBuf,
 }
 
 impl Follower {
@@ -190,6 +192,7 @@ impl Follower {
             sent: None,
             menu: None,
             looked: None,
+            home: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default(),
         }
     }
 
@@ -226,7 +229,7 @@ impl Follower {
 
     pub fn start(&mut self, pane: &Value, since: Option<&str>) -> Result<(), String> {
         self.session = pane["agent_session"].clone();
-        let found = transcript_path(pane);
+        let found = transcript_under(pane, &self.home);
         let path = found.as_deref();
         self.lost = path.is_none().then_some(1);
         self.emit(Event::Hello { agent: self.agent, transcript: path.unwrap_or_default().to_string() })?;
@@ -262,6 +265,13 @@ impl Follower {
         self.wrote = false;
         self.update_status(pane)?;
         match self.moved(pane) {
+            // The same session's file in another project folder reads on from where it was.
+            Some(path) if self.transcript.as_ref().is_some_and(|transcript| transcript.path.file_name() == Path::new(&path).file_name()) => {
+                if let Some(transcript) = &mut self.transcript {
+                    transcript.path = path.into();
+                }
+                self.read_new()?;
+            }
             Some(path) => {
                 if let Some(agent) = Agent::of(pane) {
                     self.agent = agent;
@@ -327,11 +337,13 @@ impl Follower {
 
     /// The Transcript the session has moved to. One is looked for when sesh-mux's session
     /// changes, then every few polls until found, since Claude writes a session's file only
-    /// once it is first prompted.
+    /// once it is first prompted, and moves it when it enters or leaves a worktree.
     fn moved(&mut self, pane: &Value) -> Option<String> {
         if pane["agent_session"] != self.session {
             self.session = pane["agent_session"].clone();
             self.lost = Some(0);
+        } else if self.lost.is_none() && self.transcript.as_ref().is_some_and(|transcript| !transcript.path.exists()) {
+            self.lost = Some(1);
         }
         if let Some(polls @ 1..) = &mut self.lost {
             *polls = (*polls + 1) % RETRY;
@@ -339,7 +351,7 @@ impl Follower {
         if self.lost != Some(0) {
             return None;
         }
-        let Some(path) = transcript_path(pane) else {
+        let Some(path) = transcript_under(pane, &self.home) else {
             self.lost = Some(1);
             return None;
         };
@@ -589,6 +601,35 @@ mod tests {
         follower.live.see(View::read(&screen).unwrap(), now);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(follower.live.shown(now).items, []);
+    }
+
+    #[test]
+    fn a_transcript_claude_moves_while_followed_reads_on_in_its_new_folder() {
+        let home = std::env::temp_dir().join(format!("sesh-moved-{}", std::process::id()));
+        let (old, new) = (home.join(".claude/projects/-zoo/s1.jsonl"), home.join(".claude/projects/-zoo--claude-worktrees-fix/s1.jsonl"));
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        let reply = |text: &str| format!("{}\n", json!({"type": "assistant", "timestamp": "2026-12-01T14:05:00Z", "message": {"content": [{"type": "text", "text": text}]}}));
+        std::fs::write(&old, reply("Before the move.")).unwrap();
+        let pane = json!({"agent": "claude", "agent_session": {"agent": "claude", "kind": "id", "value": "s1", "path": old, "start": "compact"}});
+        let mut follower = Follower::new(Agent::Claude, 20, Box::new(Mux));
+        follower.home = home.clone();
+        follower.start(&pane, None).unwrap();
+        follower.drain();
+        std::fs::rename(&old, &new).unwrap();
+        std::fs::write(&new, reply("Before the move.") + &reply("After the move.")).unwrap();
+        let now = Instant::now();
+        let events: Vec<Event> = (0..RETRY).flat_map(|_| {
+            follower.tick(&pane, now).unwrap();
+            follower.drain()
+        }).collect();
+        std::fs::remove_dir_all(&home).unwrap();
+        let texts: Vec<_> = events.iter().filter_map(|event| match event {
+            Event::Entry { entry, .. } => entry.text.clone(),
+            _ => None,
+        }).collect();
+        assert_eq!(texts, ["After the move."]);
+        assert!(!events.iter().any(|event| matches!(event, Event::Switch { .. })), "the session did not change");
     }
 }
 
