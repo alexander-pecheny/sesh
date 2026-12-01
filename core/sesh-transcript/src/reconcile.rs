@@ -80,8 +80,11 @@ fn said_words(text: &str) -> String {
 /// A whole message's words, a message of images alone being the word "image".
 fn message_words(text: &str) -> String {
     let said = said_words(text);
-    let image = text.contains("[Image #") || text.split_whitespace().any(|word| image_path(word).is_some());
-    if said.is_empty() && image { "image".into() } else { said }
+    if said.is_empty() && images(text) > 0 { "image".into() } else { said }
+}
+
+fn images(text: &str) -> usize {
+    text.matches("[Image #").count() + text.split_whitespace().filter(|word| image_path(word).is_some()).count()
 }
 
 fn without_urls(line: &str) -> String {
@@ -227,8 +230,19 @@ impl Reconciler {
             // Claude puts a dropped turn's prompt back in its input box, ahead of the next message.
             let after = |message: &Message| message.state != QUEUED && !message.words.is_empty() && said.ends_with(&message.words);
             let at = self.messages.iter().position(|message| message.state != QUEUED && sent(message) || after(message))?;
+            // Claude glues a message of images alone, which has no words to match, to the one
+            // beside it; the entry's spare images say how many it took.
+            let mut spare = images(text).saturating_sub(images(&self.messages[at].text));
+            let mut glued = Vec::new();
+            for near in [at.wrapping_sub(1), at + 1].into_iter().filter_map(|near| self.messages.get(near)) {
+                let count = images(&near.text);
+                if near.state != QUEUED && near.words == "image" && count <= spare {
+                    spare -= count;
+                    glued.push(near.id.clone());
+                }
+            }
             let id = self.messages.remove(at).id;
-            self.messages.retain(|message| !after(message));
+            self.messages.retain(|message| !after(message) && !glued.contains(&message.id));
             return Some(id);
         }
         let held = match entry.kind {
