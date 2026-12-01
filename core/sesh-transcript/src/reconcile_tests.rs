@@ -226,6 +226,19 @@ fn both_messages_take_the_prompt_when_claude_put_the_first_back_unread() {
 }
 
 #[test]
+fn a_message_of_an_image_alone_goes_with_the_message_claude_glued_it_to() {
+    let now = Instant::now();
+    let mut live = Reconciler::default();
+    live.message("sent.1", "'/Users/me/.sesh/uploads/pasted-2026-12-01T122636.png'", SENT, now);
+    live.message("sent.2", "seems like parsing issue?", SENT, now);
+    live.message("sent.3", "'/Users/me/.sesh/uploads/pasted-2026-12-01T122700.png'", SENT, now);
+    let glued = "'/Users/me/.sesh/uploads/pasted-2026-12-01T122636.png'\nseems like parsing issue?";
+    assert_eq!(live.deliver(&said("user", glued), now), Some("sent.2".into()));
+    let left: Vec<String> = live.shown(now).items.into_iter().map(|item| item.id).collect();
+    assert_eq!(left, ["sent.3"]);
+}
+
+#[test]
 fn a_message_matches_its_entry_however_its_letters_or_images_are_spelled() {
     let now = Instant::now();
     let mut live = Reconciler::default();
