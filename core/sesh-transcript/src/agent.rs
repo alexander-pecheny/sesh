@@ -147,7 +147,7 @@ pub fn transcript_path(pane: &Value) -> Option<String> {
     transcript_under(pane, &PathBuf::from(std::env::var_os("HOME")?))
 }
 
-fn transcript_under(pane: &Value, home: &Path) -> Option<String> {
+pub(crate) fn transcript_under(pane: &Value, home: &Path) -> Option<String> {
     let reported = reported_path(pane);
     if let Some(path) = reported.filter(|path| Path::new(path).exists()) {
         return Some(path.to_string());
