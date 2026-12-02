@@ -1,10 +1,10 @@
 {
-  "version": "sesh-transcript 0.1.0+53093b873cce2f28.p5-s1",
-  "url": "https://github.com/alexander-pecheny/sesh/releases/download/helper-0.1.0-53093b873cce2f28.p5-s1/",
+  "version": "sesh-transcript 0.1.0+9ce0416f94075535.p5-s1",
+  "url": "https://github.com/alexander-pecheny/sesh/releases/download/helper-0.1.0-9ce0416f94075535.p5-s1/",
   "sha256": {
-    "darwin-arm64": "f63e29e734499fce22f3c48c8d5331dac2adafc2493d3c0a7b618ddff2055b5b",
-    "darwin-x86_64": "3d4fde93cfcb5b960e3daa9466e2513c657dbb954d4762a22da651eac2b67049",
-    "linux-aarch64": "9282f853b03491528c3b0f97376d6364a84e062aeab46f3953ddccf7684d2d56",
-    "linux-x86_64": "b06cdc3c43a9c4cb66d0ec4a4474d7dc971d5cba089ce2775a60c8f227f8d135"
+    "darwin-arm64": "72c5a5b22401ad080f1b3b30c3ef5bdf7d0c624f008efa1e4a1438552f92090e",
+    "darwin-x86_64": "dd617af914cf82095a4986ce6b9ff20dd7b2a85047382b6034ea40df85936503",
+    "linux-aarch64": "35314735e324e16d3f6c02499cdd7752b683e729bb7f68d8779598f5dd4e4036",
+    "linux-x86_64": "ba7cdad16c80ef5c935097e2b6e82354bbe3311ae7949957b839bf4fa1f01d6d"
   }
 }
