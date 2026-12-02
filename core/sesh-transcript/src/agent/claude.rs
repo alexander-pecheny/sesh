@@ -46,8 +46,8 @@ pub(super) struct Parser {
     turn_over: bool,
     /// The last prompt typed, which Claude writes again wrapped when it is a slash command.
     prompt: Option<String>,
-    /// The last prompt typed, as the line it follows and its entry, while nothing came after it.
-    typed: Option<(String, String)>,
+    /// The last prompt typed: the line it follows, its place among the prompts, and its entry.
+    typed: Option<(Value, Value, String)>,
     dropped: Vec<String>,
     amended: Vec<String>,
     questions: HashMap<String, String>,
@@ -167,17 +167,19 @@ impl Parser {
                 }
                 self.turn_over = false;
                 self.prompt = Some(text.clone());
-                let parent = line["parentUuid"].as_str().map(str::to_string);
-                // A turn interrupted before its first reply is dropped, its prompt put back
-                // in the input box, so the next prompt follows the same line in its place.
-                if let Some((before, id)) = self.typed.take() {
-                    if parent.as_ref() == Some(&before) && out.last().is_some_and(|last| last.id == id) {
+                let (parent, place) = (&line["parentUuid"], &line["turnPosition"]["promptIndex"]);
+                // A turn interrupted before its first reply is dropped, its prompt put back in
+                // the input box, and the next prompt takes its place: it follows the same line,
+                // or, since Claude 2.1.334, keeps the same number.
+                if let Some((before, number, id)) = self.typed.take() {
+                    let replaces = (parent.is_string() && *parent == before) || (place.is_number() && *place == number);
+                    if replaces && out.last().is_some_and(|last| last.id == id) {
                         out.pop();
                         self.dropped.push(id);
                     }
                 }
                 let entry = Entry::user(ids.next(), at, text, Vec::new());
-                self.typed = parent.map(|parent| (parent, entry.id.clone()));
+                self.typed = Some((parent.clone(), place.clone(), entry.id.clone()));
                 out.push(entry);
             }
             Some("assistant") => {

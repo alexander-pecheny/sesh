@@ -192,6 +192,21 @@ fn a_prompt_claude_put_back_before_replying_gives_way_to_the_one_that_carries_it
 }
 
 #[test]
+fn a_prompt_claude_resent_with_more_text_before_replying_replaces_the_first() {
+    let scratch = Scratch::new("resent");
+    let prompt = |uuid: &str, parent: Value, number: u64, text: &str| {
+        json!({"type": "user", "uuid": uuid, "parentUuid": parent, "turnPosition": {"promptIndex": number, "turnIndex": number}, "timestamp": AT, "origin": {"kind": "human"}, "message": {"role": "user", "content": text}})
+    };
+    let note = json!({"type": "attachment", "uuid": "a1", "parentUuid": "u1", "timestamp": AT, "attachment": {"type": "date"}});
+    let lines = [prompt("u1", Value::Null, 1, "make a plan"), note, prompt("u2", json!("a1"), 1, "make a plan\n\nsry for typo")];
+    let path = scratch.write("resent.jsonl", &lines);
+    let mut transcript = Transcript::new(Agent::Claude, &path);
+    transcript.read(None).unwrap();
+    let texts: Vec<_> = transcript.entries.iter().map(|entry| entry.text.clone().unwrap_or_default()).collect();
+    assert_eq!(texts, ["make a plan\n\nsry for typo"]);
+}
+
+#[test]
 fn a_message_sent_during_compact_follows_the_command_claude_writes_again_under_its_prompt() {
     let user = |prompt: &str, content: &str| {
         json!({"type": "user", "promptId": prompt, "timestamp": AT, "origin": {"kind": "human"}, "message": {"role": "user", "content": content}})
