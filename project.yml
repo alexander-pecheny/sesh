@@ -133,6 +133,10 @@ targets:
           PRODUCT_NAME: Sesh Dev
           PRODUCT_BUNDLE_IDENTIFIER: me.pecheny.sesh.mac.dev
           SESH_URL_SCHEME: sesh-dev
+        # An ad-hoc signature changes with every build, so macOS would ask for each permission again.
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Developer ID Application
 
   # Hostless: it compiles the plain Swift it tests, so it needs neither app nor framework.
   SeshTests:
