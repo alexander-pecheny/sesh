@@ -321,6 +321,13 @@ private struct SideView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onTapGesture(count: 2) { act(.goTo) }
                 .help(side.folder)
+                .contextMenu {
+                    Button("Copy Path") { Pasteboard.copy(side.folder) }
+                    if side.machine == nil {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: side.folder)]) }
+                    }
+                    Button("Go to Folder…") { act(.goTo) }
+                }
             if side.loading { ProgressView().controlSize(.small) }
         }
         .padding(.horizontal, Metric.pad)
