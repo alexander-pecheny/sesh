@@ -96,6 +96,11 @@ class CoreLink: ObservableObject, Identifiable {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         do { try data.write(to: file) } catch { return Ran(status: -1, out: "", err: error.localizedDescription) }
         defer { try? FileManager.default.removeItem(at: file) }
+        return await put(file: file, to: path)
+    }
+
+    /// As `put`, from a local file.
+    func put(file: URL, to path: String) async -> Ran {
         if path.hasPrefix("~/.sesh/") {
             return await call { sesh_session_put($0, file.path, String(path.dropFirst(2))) }
         }
@@ -138,10 +143,15 @@ class CoreLink: ObservableObject, Identifiable {
     func get(_ path: String) async -> Result<Data, Mux.Failure> {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
-        let remote = path.hasPrefix("~/") ? String(path.dropFirst(2)) : path
-        let ran = await call { sesh_session_get($0, remote, file.path) }
+        let ran = await get(path, into: file)
         guard ran.ok else { return .failure(Mux.Failure(ran.problem)) }
         return Result { try Data(contentsOf: file) }.mapError { Mux.Failure($0.localizedDescription) }
+    }
+
+    /// Copies the file at `path` on the Host into the local `file` over SFTP.
+    func get(_ path: String, into file: URL) async -> Ran {
+        let remote = path.hasPrefix("~/") ? String(path.dropFirst(2)) : path
+        return await call { sesh_session_get($0, remote, file.path) }
     }
 
     /// As `stream`, but over a mosh pipe that `server` starts on the Host: once running it needs

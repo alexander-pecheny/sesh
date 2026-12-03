@@ -58,6 +58,8 @@ struct SeshMacApp: App {
             StreamDemo(file: file).frame(width: 800, height: 600)
         } else if let file = UserDefaults.standard.string(forKey: "document") {
             DocumentWindow(file: file).environmentObject(library)
+        } else if let folder = UserDefaults.standard.string(forKey: "files") {
+            FilesWindow(left: folder, right: UserDefaults.standard.string(forKey: "filesRight")).environmentObject(library)
         } else if let folder = UserDefaults.standard.string(forKey: "picker") {
             FolderPicker(machine: .mac, start: folder, home: NSHomeDirectory()) { _ in }
         } else if let typed = UserDefaults.standard.string(forKey: "startsheet") {
@@ -119,13 +121,42 @@ private struct DocumentWindow: View {
 
     var body: some View {
         Group {
-            if document.path != nil {
+            if document.folder {
                 FolderBrowser(document: document)
             } else {
                 DocumentTab(document: document)
             }
         }
         .frame(width: 900, height: 700)
+    }
+}
+
+/// `-files FOLDER` shows a Files Tab with both Sides on the Mac's FOLDER; either `-files` or
+/// `-filesRight` as `MACHINE|FOLDER` puts a Side elsewhere, such as `phone:UDID|/Media/`, in a Vault kept
+/// apart, to check them with `-snapshot`.
+private struct FilesWindow: View {
+    @EnvironmentObject private var library: Library
+    let left: String
+    let right: String?
+    @StateObject private var vault = Vault(.init(name: "files-check", alias: nil))
+    @ObservedObject private var asking = Asking.shared
+
+    var body: some View {
+        let task = vault.all(.task).first { !$0.scratchpad } ?? vault.create(.task, .init(title: "Check Files"))
+        let side = { (text: String) in
+            let parts = text.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            return parts.count > 1 ? FileSide(machine: parts[0].isEmpty ? nil : parts[0], path: parts[1]) : FileSide(path: text)
+        }
+        let (one, other) = (side(left), side(right ?? left))
+        let record = vault.children(.document, task: task.id).first { $0.body.kind == "files" }.map { found in
+            var record = found
+            record.body.sides = [one, other]
+            if record != found { vault.write(record) }
+            return record
+        } ?? vault.create(.document, .init(title: "Files", task: task.id, path: "/", kind: "files", sides: [one, other]))
+        FilesView(model: FilesModel.of(record.id, in: vault), task: task.id)
+            .frame(width: 1100, height: 700)
+            .background { if let link = asking.link { Questions(link: link) } }
     }
 }
 

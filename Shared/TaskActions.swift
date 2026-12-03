@@ -284,6 +284,9 @@ enum TaskActions {
             let found = await machine(session.body.machine).run(Probe.command(candidates)).out
             absolute = found.isEmpty ? near : found
         }
+        #if os(macOS)
+        if absolute.hasSuffix("/") { return library.openFiles(absolute, on: session.body.machine, in: task) }
+        #endif
         let known = vault.children(.document, task: task)
             .first { $0.body.path == absolute && $0.body.machine == session.body.machine }
         let name = (absolute as NSString).lastPathComponent
