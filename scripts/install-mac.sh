@@ -13,6 +13,7 @@ if ! git diff --quiet HEAD; then
 fi
 running() { [ "$(osascript -e "application id \"$id\" is running")" = true ]; }
 
+uv run scripts/grammars.py
 xcodegen generate --quiet
 xcodebuild -project Sesh.xcodeproj -scheme SeshMac -configuration Release \
   -destination 'platform=macOS,arch=arm64' -derivedDataPath build/mac build | grep -E "error:|BUILD"

@@ -86,7 +86,7 @@ device:
     ./scripts/install-device.sh
 
 # Debug Mac app playing FILE as a reply streaming in, over and over, with no Host.
-stream file="scripts/stream-sample.md":
+stream file="scripts/stream-sample.md": grammars
     xcodegen generate --quiet
     xcodebuild -project Sesh.xcodeproj -scheme SeshMac -configuration Debug \
         -destination 'platform=macOS,arch=arm64' -derivedDataPath build/mac build | grep -E "error:|BUILD"
