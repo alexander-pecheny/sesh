@@ -5,6 +5,7 @@ final class ProbeTests: XCTestCase {
         let said = [
             "ARGUMENTS: /Users/u/Recordings/2026-12-03 09-59-18/mix.m4a",
             #"W=/tmp/ab; R='/Users/u/Recordings/2026-12-03 09-59-18'; merge > $W/transcript.txt && cp $W/transcript.txt "$R/transcript.txt""#,
+            "cat /tmp/ab/transcript.txt",
         ]
         let folders = Probe.folders(in: said)
         XCTAssertEqual(folders.first, "/Users/u/Recordings/2026-12-03 09-59-18/")
