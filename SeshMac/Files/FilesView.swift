@@ -266,12 +266,12 @@ private struct SideView: View {
                     Text(entry.folder ? "—" : entry.size.map { $0.formatted(.byteCount(style: .file)) } ?? "")
                         .monospacedDigit().foregroundStyle(flavour(.subtext0)).frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .width(min: 60, ideal: 80, max: 120)
+                .width(80)
                 TableColumn("Modified", value: \.date) { entry in
                     Text(entry.modified.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
                         .monospacedDigit().foregroundStyle(flavour(.subtext0))
                 }
-                .width(min: 90, ideal: 140, max: 180)
+                .width(150)
             }
             .contextMenu(forSelectionType: String.self) { names in
                 if !names.isEmpty {
