@@ -162,6 +162,7 @@ targets:
       - path: Shared/Start.swift
       - path: Shared/CodeEdit.swift
       - path: Shared/MathText.swift
+      - path: Shared/Probe.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.pecheny.sesh.tests
