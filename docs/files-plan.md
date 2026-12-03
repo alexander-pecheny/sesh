@@ -37,8 +37,9 @@ Each step merges into `main` once it builds.
    keys, the Preview, and folder paths opening in Files.
 2. Transfers: the operations, marking, and `Downloads` becoming the Transfer list.
 3. Quick Look previews, with the cache, the 100 MB question and the hex view.
-4. The editor: Neon and 16 grammars (Swift, Rust, Python, TypeScript, JavaScript, Go, C, C++,
-   Bash, TOML, YAML, JSON, Markdown, HTML, CSS, SQL), detection by name and shebang, Go to
-   line, the language menu and the 20 MB limit.
+4. The editor: Neon and 17 grammars (Swift, Rust, Python, TypeScript, TSX, JavaScript, Go, C,
+   C++, Bash, TOML, YAML, JSON, Markdown, HTML, CSS, Dockerfile), detection by name and
+   shebang, Go to line, the language menu and the 20 MB limit. SQL was dropped because its
+   grammar ships no generated parser.
 5. iPhone and iPad: usbmux, lockdown, AFC and house_arrest in Swift, proved first by a
    command-line spike against a real phone.
