@@ -43,6 +43,9 @@ final class FileSideModel: ObservableObject {
     @Published private(set) var loading = false
     /// Called when the Side looks somewhere else, for its Tab to remember.
     var moved: () -> Void = {}
+    /// Every folder either Side listed, by Machine and folder, shown at once on a return while it is listed afresh.
+    private static var listed: [String: [FileEntry]] = [:]
+    private var visit = 0
 
     init(_ side: FileSide) {
         machine = side.machine
@@ -72,20 +75,33 @@ final class FileSideModel: ObservableObject {
 
     /// Lists `path`, or the Machine's start, keeping `select` picked when it is there.
     func go(_ path: String?, select: String? = nil) async {
+        visit += 1
+        let mine = visit
         loading = true
-        defer { loading = false }
+        defer { if visit == mine { loading = false } }
         do {
             var start = path ?? folder
             if start.isEmpty { start = try await files.start() }
+            if start != folder, let known = Self.listed[key(start)] { show(start, known, select: select) }
             let (here, found) = try await files.list(start)
-            let changed = here != folder
-            (folder, entries, problem) = (here, found, nil)
-            if let select { selection = [select] } else if changed { selection = [] } else { selection = selection.filter { entry($0) != nil } }
-            if changed { moved() }
+            guard visit == mine else { return }
+            Self.listed[key(here)] = found
+            show(here, found, select: select)
         } catch {
+            guard visit == mine else { return }
             problem = error.localizedDescription
             if folder.isEmpty { folder = path ?? "/" }
         }
+    }
+
+    private func key(_ folder: String) -> String { "\(machine ?? "")|\(folder.hasSuffix("/") ? folder : folder + "/")" }
+
+    private func show(_ here: String, _ found: [FileEntry], select: String?) {
+        let changed = here != folder
+        (folder, entries, problem) = (here, found, nil)
+        if let select, changed || selection.isEmpty { selection = [select] }
+        else if changed { selection = [] } else { selection = selection.filter { entry($0) != nil } }
+        if changed { moved() }
     }
 
     func refresh() async { await go(folder) }
