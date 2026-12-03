@@ -20,13 +20,12 @@ enum Probe {
                     along.append(String(run[...slash]))
                     end = slash
                 }
-                for folder in along where folder.count > 1 && !found.contains(folder) {
-                    found.append(folder)
-                    if found.count == limit { return found }
-                }
+                for folder in along where folder.count > 1 && !found.contains(folder) { found.append(folder) }
             }
         }
-        return found
+        // A copy kept in a scratch folder is the Agent's working file, not the one it means.
+        let scratch = { (folder: String) in ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"].contains { folder.hasPrefix($0) } }
+        return Array((found.filter { !scratch($0) } + found.filter(scratch)).prefix(limit))
     }
 
     /// A command that prints the first of `paths` that is a file on the machine.
