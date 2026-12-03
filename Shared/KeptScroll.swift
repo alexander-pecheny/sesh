@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 /// Where a Document was scrolled to. SwiftUI builds its Tab afresh on every switch back, so the
@@ -11,11 +12,22 @@ private struct KeptScroll: ViewModifier {
     @State private var position = ScrollPosition()
     /// True until the content is tall enough to scroll back to the saved offset, which stays as it was meanwhile.
     @State private var restoring = true
+    @State private var phase = ScrollPhase.idle
+    private static let log = Logger(subsystem: "me.pecheny.sesh", category: "scroll")
+    /// A step back larger than this, while the reader scrolls on, is logged as a jump.
+    private static let jump: CGFloat = 20
 
     func body(content: Content) -> some View {
         content
             .scrollPosition($position)
-            .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, now in
+            .onScrollPhaseChange { _, now in phase = now }
+            .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { was, now in
+                // Diagnostic for a Document that slips back while it is read: what moved, and how.
+                if !restoring, was.contentSize.height != now.contentSize.height || was.containerSize != now.containerSize {
+                    Self.log.notice("resized content \(was.contentSize.height) -> \(now.contentSize.height), container \(was.containerSize.width)x\(was.containerSize.height) -> \(now.containerSize.width)x\(now.containerSize.height), offset \(now.contentOffset.y), phase \(String(describing: phase))")
+                } else if !restoring, was.contentOffset.y - now.contentOffset.y > Self.jump {
+                    Self.log.notice("jumped back \(was.contentOffset.y) -> \(now.contentOffset.y), phase \(String(describing: phase))")
+                }
                 guard restoring else { return offset = now.contentOffset }
                 guard now.contentSize.height - now.containerSize.height >= offset.y else { return }
                 restoring = false
