@@ -147,7 +147,7 @@ final class Library: ObservableObject {
             conversation.openPath = { [weak self, weak conversation] path in
                 guard let self, let vault = self.vault(of: session.id), let current = vault.records[session.id] else { return }
                 let wrote = (conversation?.rows ?? []).flatMap(\.entries).compactMap(\.file)
-            Task { await TaskActions.open(path, from: current, wrote: wrote, in: vault, library: self) }
+            Task { await TaskActions.open(path, from: current, wrote: wrote, named: conversation?.said ?? [], in: vault, library: self) }
             }
         }
         if let cached = conversations[session.id] { return cached }
@@ -471,7 +471,7 @@ final class Library: ObservableObject {
         conversation.openPath = { [weak self, weak conversation] file in
             guard let self, let vault = self.vault(of: session.id), let current = vault.records[session.id] else { return }
             let wrote = (conversation?.rows ?? []).flatMap(\.entries).compactMap(\.file)
-            Task { await TaskActions.open(file, from: current, wrote: wrote, in: vault, library: self) }
+            Task { await TaskActions.open(file, from: current, wrote: wrote, named: conversation?.said ?? [], in: vault, library: self) }
         }
         conversation.openSubagent = { [weak self, weak conversation] call, title in
             guard let self, let transcript = conversation?.transcript else { return }

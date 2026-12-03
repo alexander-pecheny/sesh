@@ -217,6 +217,11 @@ final class Conversation: ObservableObject {
     private var publishing = false
     private var savedSeq = 0
 
+    /// Everything said and run so far, oldest first, with each command's output.
+    var said: [String] {
+        rows.flatMap(\.entries).flatMap { [$0.text, $0.command, $0.file, results[$0.id]?.text] }.compactMap(\.self)
+    }
+
     private func notePulls() {
         var found = pulls
         for entry in log.rows.flatMap(\.entries) + log.results.values {
