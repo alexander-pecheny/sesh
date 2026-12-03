@@ -9,8 +9,12 @@ ghosttykit:
 ghosttykit-prebuilt:
     ./scripts/fetch-ghosttykit.sh
 
-gen: ghosttykit core licenses hooks
+gen: ghosttykit core licenses hooks grammars
     xcodegen generate --quiet
+
+# The tree-sitter grammars the Mac's code editor colours with, fetched into Grammars (ADR 0027).
+grammars:
+    uv run scripts/grammars.py
 
 # The pre-commit hook checks that the test target still compiles on its own.
 hooks:

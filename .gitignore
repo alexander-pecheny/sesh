@@ -12,3 +12,7 @@ Resources/licenses.json
 
 __pycache__/
 .env
+Grammars/Parsers/
+Grammars/Sources/
+Grammars/Package.swift
+Grammars/.build/

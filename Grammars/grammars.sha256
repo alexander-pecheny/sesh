@@ -1,0 +1,17 @@
+# Each grammar's tag archive from GitHub, by repository@tag.
+tree-sitter/tree-sitter-rust@v0.24.2 061e90a539a55a6aa65dceb0ad6425c50ab1a6e3e6d4ba430e2795ed4550f10e
+tree-sitter/tree-sitter-python@v0.23.6 630a0f45eccd9b69a66a07bf47d1568e96a9c855a2f30e0921c8af7121e8af96
+alex-pinkus/tree-sitter-swift@0.7.4-with-generated-files bf4d34383638f41cde398f4678dea72cdcda8442c7cfd13944f4bb63e9a96f70
+tree-sitter/tree-sitter-javascript@v0.25.0 9712fc283d3dc01d996d20b6392143445d05867a7aad76fdd723824468428b86
+tree-sitter/tree-sitter-typescript@v0.23.2 2c4ce711ae8d1218a3b2f899189298159d672870b5b34dff5d937bed2f3e8983
+tree-sitter/tree-sitter-go@v0.25.0 2dc241b97872c53195e01b86542b411a3c1a6201d9c946c78d5c60c063bba1ef
+tree-sitter/tree-sitter-c@v0.24.2 2eeb4db31f8fa0865e45488503d13403923bcb485a1bdb637abff8c42dd97364
+tree-sitter/tree-sitter-cpp@v0.23.4 7a2c55afe3028f4105f25762ea58cc16537d1f5a1dcd9cca90410b3cd5d46051
+tree-sitter/tree-sitter-bash@v0.25.1 2e785a761225b6c433410ef9c7b63cfb0a4e83a35a19e0f2aec140b42c06b52d
+tree-sitter-grammars/tree-sitter-toml@v0.7.0 7d52a7d4884f307aabc872867c69084d94456d8afcdc63b0a73031a8b29036dc
+tree-sitter-grammars/tree-sitter-yaml@v0.7.2 aeaff5731bb8b66c7054c8aed33cd5edea5f4cd2ac71654f3f6c2ba2073d8fac
+tree-sitter/tree-sitter-json@v0.24.8 acf6e8362457e819ed8b613f2ad9a0e1b621a77556c296f3abea58f7880a9213
+tree-sitter-grammars/tree-sitter-markdown@v0.5.4 481ce2c1cce7b1130bc8455c186052bd0fa461f1ff488666994c6a3da7fca2ac
+tree-sitter/tree-sitter-html@v0.23.2 21fa4f2d4dcb890ef12d09f4979a0007814f67f1c7294a9b17b0108a09e45ef7
+tree-sitter/tree-sitter-css@v0.25.0 03965344d8c0435dc54fb45b281578420bb7db8b99df4d34e7e74105a274cb79
+camdencheek/tree-sitter-dockerfile@v0.2.0 8cbdf50838cc55e841aa9585a1a09e5b8c41454ae30ce0a93a7bd71adb140818

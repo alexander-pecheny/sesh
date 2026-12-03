@@ -1,4 +1,12 @@
 import SwiftUI
+#if os(macOS)
+import Grammars
+import Neon
+import RangeState
+import SwiftTreeSitter
+import SwiftTreeSitterLayer
+import TreeSitterClient
+#endif
 
 /// A source file to edit, numbered and coloured, with the line shortcuts of VS Code: Tab and ⇧Tab
 /// or ⌘] and ⌘[ to indent, ⌘/ to comment, ⌥↑↓ to move lines, ⇧⌥↑↓ to copy them, ⇧⌘K to delete
@@ -8,6 +16,11 @@ struct CodeEditor {
     @Binding var text: String
     @Binding var scrolled: CGPoint
     let path: String
+    /// The tree-sitter grammar that colours the text on the Mac; without one, highlight.js colours a short file.
+    var grammar: String?
+    var editable = true
+    /// A line to scroll to and put the caret on, cleared once there.
+    var goTo: Binding<Int?> = .constant(nil)
 }
 
 private enum CodeKey: String, CaseIterable {
@@ -42,6 +55,28 @@ private final class CodeModel {
     }()
     static let font = PlatformFont.monospacedSystemFont(ofSize: size, weight: .regular)
     static let digits = PlatformFont.monospacedDigitSystemFont(ofSize: Metric.small, weight: .regular)
+    private static let highlightable = 512 << 10
+
+    /// Catppuccin's colours for tree-sitter's capture names, the more specific before the names they extend.
+    private static let captures: [(String, Catppuccin.Swatch)] = [
+        ("comment", .overlay2), ("string.escape", .pink), ("string.special", .pink), ("escape", .pink), ("string", .green),
+        ("character", .teal), ("number", .peach), ("float", .peach), ("boolean", .peach), ("constant", .peach),
+        ("function.builtin", .peach), ("function.macro", .teal), ("function", .blue), ("method", .blue),
+        ("constructor", .sapphire), ("keyword", .mauve), ("conditional", .mauve), ("repeat", .mauve), ("include", .mauve),
+        ("exception", .mauve), ("tag.attribute", .teal), ("tag", .mauve), ("attribute", .yellow), ("type", .yellow),
+        ("namespace", .yellow), ("module", .yellow), ("storageclass", .yellow), ("variable.builtin", .red),
+        ("variable.parameter", .maroon), ("parameter", .maroon), ("property", .lavender), ("field", .lavender),
+        ("label", .sapphire), ("operator", .sky), ("punctuation.special", .sky), ("punctuation", .overlay2),
+        ("text.title", .red), ("markup.heading", .red), ("text.uri", .blue), ("markup.link", .blue),
+        ("text.literal", .green), ("markup.raw", .green), ("embedded", .flamingo),
+    ]
+    private var swatches: [String: Catppuccin.Swatch?] = [:]
+
+    func colour(of capture: String) -> PlatformColor? {
+        let swatch = swatches[capture] ?? Self.captures.first { capture == $0.0 || capture.hasPrefix($0.0 + ".") }?.1
+        swatches.updateValue(swatch, forKey: capture)
+        return swatch.map { PlatformColor(flavour($0)) }
+    }
 
     let language: String
     let marker: String?
@@ -115,9 +150,9 @@ private final class CodeModel {
         return out
     }
 
-    /// highlight.js's colours for the text, or none for a language it does not know.
+    /// highlight.js's colours for the text, or none for a language it does not know or a text it would take too long over.
     func colours(_ text: String) -> [(PlatformColor, NSRange)] {
-        guard let coloured = Highlight.colour(text, language: language, dark: dark == true, size: Self.size) else { return [] }
+        guard text.utf16.count < Self.highlightable, let coloured = Highlight.colour(text, language: language, dark: dark == true, size: Self.size) else { return [] }
         var out: [(PlatformColor, NSRange)] = []
         coloured.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: coloured.length)) { value, range, _ in
             if let colour = value as? PlatformColor { out.append((colour, range)) }
@@ -145,7 +180,12 @@ extension CodeEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? CodeTextView else { return }
         view.changed = { text = $0 }
-        view.show(text, dark: colorScheme == .dark)
+        view.isEditable = editable
+        view.show(text, dark: colorScheme == .dark, grammar: grammar)
+        if let line = goTo.wrappedValue {
+            view.go(to: line)
+            DispatchQueue.main.async { goTo.wrappedValue = nil }
+        }
         context.coordinator.keep(scroll, in: $scrolled)
     }
 
@@ -161,6 +201,8 @@ private final class CodeTextView: NSTextView {
     var changed: (String) -> Void = { _ in }
     weak var gutter: Gutter?
     private var pending: DispatchWorkItem?
+    private var highlighter: TreeColours?
+    private var grammar: String?
 
     init(path: String) {
         model = CodeModel(path: path)
@@ -191,7 +233,7 @@ private final class CodeTextView: NSTextView {
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ text: String, dark: Bool) {
+    func show(_ text: String, dark: Bool, grammar: String?) {
         let restyle = dark != model.dark
         if restyle {
             model.dark = dark
@@ -205,6 +247,32 @@ private final class CodeTextView: NSTextView {
         } else if restyle {
             refresh(after: 0)
         }
+        if grammar != self.grammar {
+            self.grammar = grammar
+            highlighter = nil
+            layoutManager?.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: (string as NSString).length))
+            highlighter = grammar.flatMap(highlighter(for:))
+            refresh(after: 0)
+        } else if restyle {
+            highlighter?.invalidate()
+        }
+    }
+
+    private func highlighter(for name: String) -> TreeColours? {
+        guard let language = Grammars.languages[name] ?? nil, let queries = Grammars.highlights(name),
+              let query = try? Query(language: SwiftTreeSitter.Language(language), data: queries) else { return nil }
+        let config = LanguageConfiguration(language, name: name, queries: [.highlights: query])
+        return TreeColours(view: self, language: config) { [model] token in
+            model.colour(of: token.name).map { [.foregroundColor: $0] } ?? [:]
+        }
+    }
+
+    func go(to line: Int) {
+        let index = min(max(line, 1), model.starts.count) - 1
+        let caret = NSRange(location: model.starts[index], length: 0)
+        window?.makeFirstResponder(self)
+        setSelectedRange(caret)
+        scrollRangeToVisible(caret)
     }
 
     override func didChangeText() {
@@ -219,10 +287,12 @@ private final class CodeTextView: NSTextView {
     }
 
     /// Numbers the lines at once, and colours them once typing pauses: highlight.js is too slow for every key.
+    /// A tree-sitter grammar colours as the text changes instead.
     private func refresh(after delay: TimeInterval) {
         model.starts = CodeEdits.lineStarts(string as NSString)
         gutter?.fit()
         pending?.cancel()
+        guard highlighter == nil else { return }
         let paint = DispatchWorkItem { [weak self] in self?.paint() }
         pending = paint
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: paint)
@@ -288,6 +358,69 @@ private final class CodeTextView: NSTextView {
         }
         setSelectedRange(edit.selection)
         scrollRangeToVisible(edit.selection)
+    }
+}
+
+/// Neon's parts put together as its TextViewHighlighter does, except that only the text on
+/// screen is coloured after a parse: the highlighter colours all of it, which takes minutes for a long file.
+@MainActor
+private final class TreeColours: NSObject, NSTextStorageDelegate {
+    private let client: TreeSitterClient
+    private let styler: TextSystemStyler<TextViewSystemInterface>
+    private let buffer = RangeInvalidationBuffer()
+    private weak var view: NSTextView?
+
+    init?(view: NSTextView, language: LanguageConfiguration, colour: @escaping TokenAttributeProvider) {
+        let interface = TextViewSystemInterface(textView: view, attributeProvider: colour)
+        let storage = interface.content
+        guard let client = try? TreeSitterClient(rootLanguageConfig: language, configuration: .init(
+            languageProvider: { _ in nil },
+            contentProvider: { LanguageLayer.Content(string: storage.string, limit: $0) },
+            contentSnapshopProvider: { LanguageLayer.ContentSnapshot(string: storage.string, limit: $0) },
+            lengthProvider: { storage.length },
+            invalidationHandler: { [buffer] in buffer.invalidate(.set($0)) },
+            locationTransformer: { _ in nil }
+        )) else { return nil }
+        self.client = client
+        self.view = view
+        styler = TextSystemStyler(textSystem: interface, tokenProvider: client.tokenProvider { storage.string.predicateTextProvider($0, $1) })
+        super.init()
+        buffer.invalidationHandler = { [weak self] in
+            self?.styler.invalidate($0)
+            self?.colourVisible()
+        }
+        storage.delegate = self
+        if let clip = view.enclosingScrollView?.contentView {
+            NotificationCenter.default.addObserver(self, selector: #selector(colourVisible), name: NSView.boundsDidChangeNotification, object: clip)
+            NotificationCenter.default.addObserver(self, selector: #selector(colourVisible), name: NSView.frameDidChangeNotification, object: clip)
+        }
+        buffer.invalidate(.all)
+    }
+
+    @objc func colourVisible() {
+        guard let view else { return }
+        styler.validate(.range(view.visibleTextRange))
+    }
+
+    func invalidate() { buffer.invalidate(.all) }
+
+    nonisolated func textStorage(_ storage: NSTextStorage, willProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
+        guard mask.contains(.editedCharacters) else { return }
+        MainActor.assumeIsolated {
+            buffer.beginBuffering()
+            client.willChangeContent(in: range)
+        }
+    }
+
+    nonisolated func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
+        guard mask.contains(.editedCharacters) else { return }
+        MainActor.assumeIsolated {
+            let before = NSRange(location: range.location, length: range.length - delta)
+            client.didChangeContent(in: before, delta: delta)
+            styler.didChangeContent(in: before, delta: delta)
+            // TextKit may not be styled while it processes an edit, so the styling waits a turn.
+            DispatchQueue.main.async { [buffer] in buffer.endBuffering() }
+        }
     }
 }
 

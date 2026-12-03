@@ -29,6 +29,16 @@ packages:
   SwiftMath:
     url: https://github.com/mgriebling/SwiftMath
     exactVersion: 1.7.3
+  # Neon has no release that builds with SwiftTreeSitter's, so it is pinned to a commit, and
+  # SwiftTreeSitter follows the branch that commit asks for.
+  Neon:
+    url: https://github.com/ChimeHQ/Neon
+    revision: 38cf4a6a05a6aa1e038b65a16f773c77d4145efc
+  SwiftTreeSitter:
+    url: https://github.com/ChimeHQ/SwiftTreeSitter
+    branch: main
+  Grammars:
+    path: Grammars
 
 targets:
   Sesh:
@@ -111,6 +121,11 @@ targets:
         product: cmark-gfm
       - package: cmark
         product: cmark-gfm-extensions
+      - package: Neon
+      - package: SwiftTreeSitter
+      - package: SwiftTreeSitter
+        product: SwiftTreeSitterLayer
+      - package: Grammars
     scheme:
       testTargets: [SeshTests]
     settings:
@@ -164,6 +179,7 @@ targets:
       - path: Shared/MathText.swift
       - path: Shared/Probe.swift
       - path: SeshMac/Files/FilePaths.swift
+      - path: Shared/Syntax.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.pecheny.sesh.tests

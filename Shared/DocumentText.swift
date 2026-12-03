@@ -22,6 +22,9 @@ final class DocumentText: ObservableObject {
     @Published var fetching: Double?
     /// The size of a file too large to fetch without asking.
     @Published var large: Int64?
+    /// Whether only the first `shown` bytes of a long text file were read, so it cannot be saved.
+    @Published private(set) var cut = false
+    static let shown = 20 << 20
 
     let vault: Vault
     private(set) var id: String
@@ -87,7 +90,7 @@ final class DocumentText: ObservableObject {
     /// Any other text file, which opens straight in the code editor.
     var code: Bool { !markdown && !html && !picture }
     /// A file is read-only while its machine cannot be reached or it is not text.
-    var editable: Bool { !picture && !binary && unreachable == nil && loaded }
+    var editable: Bool { !picture && !binary && !cut && unreachable == nil && loaded }
 
     private static let binary: Int32 = 3
 
@@ -115,7 +118,7 @@ final class DocumentText: ObservableObject {
         }
         // An image or other binary, laid out as text, would hang the app on every launch.
         let file = shellPath(path)
-        let ran = await machine.run("if [ -s \(file) ] && ! grep -qI . \(file); then exit \(Self.binary); fi; cat -- \(file)")
+        let ran = await machine.run("if [ -s \(file) ] && ! grep -qI . \(file); then exit \(Self.binary); fi; head -c \(Self.shown + 1) -- \(file)")
         if ran.status == Self.binary {
             #if os(macOS)
             (binary, unreachable) = (true, nil)
@@ -123,10 +126,7 @@ final class DocumentText: ObservableObject {
             unreachable = "\((path as NSString).lastPathComponent) is not a text file, so Sesh does not show it."
             #endif
         } else if ran.ok {
-            text = ran.out
-            base = ran.out
-            unreachable = nil
-            remember(ran.out)
+            show(Data(ran.out.utf8))
         } else {
             text = record?.body.text ?? ""
             unreachable = "Showing the last copy Sesh saw: \(machine.title) could not be read (\(ran.problem))."
@@ -146,14 +146,22 @@ final class DocumentText: ObservableObject {
             if picture {
                 image = PlatformImage(data: data)
                 unreachable = image == nil ? "\(name) is not a picture Sesh can show." : nil
-            } else if let read = String(data: data, encoding: .utf8), !data.prefix(8192).contains(0) {
-                (text, base, unreachable) = (read, read, nil)
+            } else if !data.prefix(8192).contains(0) {
+                show(data)
             } else {
                 (binary, unreachable) = (true, nil)
             }
         } catch {
             unreachable = error.localizedDescription
         }
+    }
+
+    /// Shows a file's text, cut to its first `shown` bytes; the Vault keeps only a whole one.
+    private func show(_ data: Data) {
+        cut = data.count > Self.shown
+        let read = String(decoding: data.prefix(Self.shown), as: UTF8.self)
+        (text, base, unreachable) = (read, read, nil)
+        if !cut, source == nil { remember(read) }
     }
 
     func write(force: Bool) async {

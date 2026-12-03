@@ -12,8 +12,17 @@ struct DocumentTab: View {
     var keep: (() -> Void)?
     @State private var editing = false
     @StateObject private var field = PlainField()
+    /// The language the user picked from the menu, "" for plain text; nil leaves it to the file.
+    @State private var chosen: String?
+    @State private var goTo: Int?
+    @State private var asking = false
+    @State private var line = ""
 
     private var path: String? { document.path }
+    private var grammar: String? {
+        if let chosen { return chosen.isEmpty ? nil : chosen }
+        return Syntax.language(of: path ?? "", firstLine: String(document.text.prefix { $0 != "\n" }))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,8 +36,9 @@ struct DocumentTab: View {
             }
             if document.binary {
                 BinaryView(document: document)
-            } else if document.code, document.editable {
-                CodeEditor(text: $document.text, scrolled: $document.scrolled, path: path ?? "")
+            } else if document.code, document.editable || document.cut {
+                CodeEditor(text: $document.text, scrolled: $document.scrolled, path: path ?? "",
+                           grammar: grammar, editable: document.editable, goTo: $goTo)
             } else if editing {
                 PlainText(field: field, text: $document.text, font: .monospacedSystemFont(ofSize: Metric.label, weight: .regular))
                     .padding(Metric.pad)
@@ -63,6 +73,11 @@ struct DocumentTab: View {
             editing = editing || document.dirty
             if document.text.isEmpty, document.editable { editing = true }
         }
+        .alert("Go to Line", isPresented: $asking) {
+            TextField("Line", text: $line)
+            Button("Go") { goTo = Int(line) }
+            Button("Cancel", role: .cancel) {}
+        }
         .alert("The file changed since Sesh read it", isPresented: Binding(get: { document.clash != nil }, set: { if !$0 { document.clash = nil } })) {
             Button("Keep my text", role: .destructive) { Task { await document.write(force: true) } }
             Button("Take the file's text") { document.takeClash() }
@@ -79,6 +94,10 @@ struct DocumentTab: View {
             }
             .font(.caption).foregroundStyle(.secondary)
             Spacer()
+            if document.cut {
+                Text("Read-only: showing the first \(DocumentText.shown >> 20) MB").font(.caption).foregroundStyle(.secondary)
+            }
+            if document.code, !document.binary { languages }
             if document.saving { ProgressView().controlSize(.small) }
             if document.dirty { Text("Edited").font(.caption).foregroundStyle(.secondary) }
             if !document.code {
@@ -108,6 +127,25 @@ struct DocumentTab: View {
         }
         .padding(.horizontal, Metric.pad)
         .frame(height: 32)
+    }
+}
+
+extension DocumentTab {
+    private var languages: some View {
+        Menu(Syntax.titles.first { $0.name == grammar }?.title ?? "Plain Text") {
+            Button("Plain Text") { chosen = "" }
+            Divider()
+            ForEach(Syntax.titles, id: \.name) { language in
+                Button(language.title) { chosen = language.name }
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .font(.caption)
+        .fixedSize()
+        .help("The language that colours the file; ⌃G goes to a line")
+        .background {
+            Button("") { line = ""; asking = true }.keyboardShortcut("g", modifiers: .control).hidden()
+        }
     }
 }
 
