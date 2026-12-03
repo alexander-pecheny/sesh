@@ -8,6 +8,8 @@ struct DocumentTab: View {
     @Environment(\.flavour) private var flavour
     @EnvironmentObject private var library: Library
     @ObservedObject var document: DocumentText
+    /// Keeps a Preview as a Document of its Task; nil for a Document already kept.
+    var keep: (() -> Void)?
     @State private var editing = false
     @StateObject private var field = PlainField()
 
@@ -23,7 +25,9 @@ struct DocumentTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(Metric.gap)
             }
-            if document.code, document.editable {
+            if document.binary {
+                BinaryView(document: document)
+            } else if document.code, document.editable {
                 CodeEditor(text: $document.text, scrolled: $document.scrolled, path: path ?? "")
             } else if editing {
                 PlainText(field: field, text: $document.text, font: .monospacedSystemFont(ofSize: Metric.label, weight: .regular))
@@ -90,7 +94,15 @@ struct DocumentTab: View {
                     Button("") { if document.editable { editing.toggle() } }.keyboardShortcut("e", modifiers: [.command, .shift]).hidden()
                 }
             }
-            Button("Save") { Task { await document.write(force: false) } }
+            if let keep, document.adoptable {
+                Button("Keep", action: keep).help("Keep this file as a Document of the Task")
+            }
+            Button("Save") {
+                Task {
+                    await document.write(force: false)
+                    if !document.dirty { keep?() }
+                }
+            }
                 .keyboardShortcut("s")
                 .disabled(!document.dirty || document.saving)
         }

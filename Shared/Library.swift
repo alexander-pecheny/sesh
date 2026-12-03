@@ -184,7 +184,8 @@ final class Library: ObservableObject {
         vaults.forEach { $0.start(); follow($0) }
         watchUnfiled()
         if let kept = UserDefaults.standard.data(forKey: "tabs").flatMap({ try? JSONDecoder().decode(Kept.self, from: $0) }) {
-            (selection, tabs, current) = (kept.selection, kept.tabs, kept.current)
+            (selection, tabs, current) = (kept.selection, kept.tabs.mapValues { $0.filter { !$0.preview } },
+                                          kept.current.filter { !$0.value.preview })
         }
     }
 
@@ -790,6 +791,7 @@ final class Library: ObservableObject {
         switch tab {
         case .terminal(let id): closeTerminal(id)
         case .document(let id): documents[id] = nil
+        case .preview(let files): previews[files] = nil
         default: break
         }
         remove(tab, from: task)
@@ -800,6 +802,8 @@ final class Library: ObservableObject {
         case .terminal: "The program running in this Terminal stops with its shell."
         case .document(let id) where documents[id]?.dirty == true:
             "Your edits to \(vault(of: id)?.records[id]?.body.title ?? "this Document") are not saved."
+        case .preview(let files) where previews[files]?.dirty == true:
+            "Your edits to \(previews[files]?.path.map { ($0 as NSString).lastPathComponent } ?? "this file") are not saved."
         default: nil
         }
     }
@@ -824,5 +828,39 @@ final class Library: ObservableObject {
         documents[id] = document
         return document
     }
-}
 
+    /// The file each Files Tab shows in its Preview, by the Files Tab's record.
+    @Published private(set) var previews: [String: DocumentText] = [:]
+
+    /// Shows a file in the Preview of the Files Tab `files`, right of it. A Preview holding unsaved
+    /// edits is kept first, so they are not lost.
+    func preview(_ document: DocumentText, from files: String, in task: String) {
+        if previews[files]?.dirty == true { keepPreview(of: files, in: task) }
+        previews[files] = document
+        let tab = TabItem.preview(files)
+        if !(tabs[task] ?? []).contains(tab) {
+            let after = tabs[task]?.firstIndex(of: .document(files)).map { $0 + 1 } ?? tabs[task]?.count ?? 0
+            tabs[task, default: []].insert(tab, at: after)
+        }
+        current[task] = tab
+        selection = task
+    }
+
+    /// Turns a Files Tab's Preview into an ordinary Document of the Task, in the same place on the strip.
+    @discardableResult
+    func keepPreview(of files: String, in task: String) -> Record? {
+        guard let preview = previews[files], let record = preview.adopt(task: task) else { return nil }
+        previews[files] = nil
+        preview.keep = { [weak self] text in self?.saveDraft(text, for: "document.\(record.id)") }
+        documents[record.id] = preview
+        let tab = TabItem.document(record.id)
+        if let index = tabs[task]?.firstIndex(of: .preview(files)) {
+            tabs[task]?.remove(at: index)
+            if !(tabs[task] ?? []).contains(tab) { tabs[task]?.insert(tab, at: index) }
+        } else {
+            open(tab, in: task)
+        }
+        if current[task] == .preview(files) { current[task] = tab }
+        return record
+    }
+}

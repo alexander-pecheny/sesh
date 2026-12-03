@@ -99,7 +99,7 @@ private struct TabButton: View {
     var body: some View {
         HStack(spacing: Metric.tiny) {
             Button { library.open(tab, in: task) } label: {
-                Label(tab.title(in: vault), systemImage: tab.icon(in: vault)).lineLimit(1).contentShape(.rect)
+                Label(title, systemImage: tab.icon(in: vault)).lineLimit(1).contentShape(.rect)
                     .foregroundStyle(session.map(library.ended) == true ? .secondary : .primary)
             }
             .buttonStyle(.plain)
@@ -126,6 +126,12 @@ private struct TabButton: View {
         if case .session(let id) = tab { vault.records[id] } else { nil }
     }
 
+    /// A Preview is named by the file it shows, in italics as an editor marks a Tab not kept.
+    private var title: String {
+        guard case .preview(let files) = tab, let path = library.previews[files]?.path else { return tab.title(in: vault) }
+        return (path as NSString).lastPathComponent
+    }
+
     /// Command-1 is always the Journal; the others follow in order up to nine.
     private var shortcut: KeyboardShortcut? {
         let index = [TabItem.journal] + (library.tabs[task] ?? [])
@@ -146,11 +152,14 @@ private struct TabContent: View {
         case .journal: JournalView(vault: vault, task: task)
         case .session(let session): SessionTab(vault: vault, id: session).id(session)
         case .document(let document):
-            let text = library.document(document, in: vault)
-            if text.path != nil {
-                FolderBrowser(document: text).id(document)
+            if let record = vault.records[document], record.body.kind == "files" || record.body.path?.hasSuffix("/") == true {
+                FilesView(model: FilesModel.of(document, in: vault), task: task).id(document)
             } else {
-                DocumentTab(document: text).id(document)
+                DocumentTab(document: library.document(document, in: vault)).id(document)
+            }
+        case .preview(let files):
+            if let preview = library.previews[files] {
+                DocumentTab(document: preview, keep: { library.keepPreview(of: files, in: task) }).id(ObjectIdentifier(preview))
             }
         case .subagent(let session, let path, let title):
             if let record = vault.records[session] {

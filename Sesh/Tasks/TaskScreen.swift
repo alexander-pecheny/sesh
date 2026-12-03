@@ -154,6 +154,7 @@ private struct TabContent: View {
                                  ended: "Found on \(TaskActions.machine(machine).title), in no Task.")
                     .id(path)
             }
+        case .preview: EmptyView()
         case .terminal(let terminal):
             if let record = vault.records[terminal], let pane = record.body.pane {
                 PaneTab(key: terminal, pane: pane, machine: TaskActions.machine(record.body.machine)) {

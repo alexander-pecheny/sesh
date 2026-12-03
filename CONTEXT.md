@@ -45,7 +45,7 @@ _Avoid_: terminal, connection
 
 **Tab**:
 One thing open at a time in Sesh. Inside a Task a Tab is the Journal, a Document, a
-Terminal or an Agent session, and every Tab but the Journal can move to another Task. A
+Terminal, an Agent session or, on the Mac, Files, and every Tab but the Journal can move to another Task. A
 Terminal is a shell in a sesh-mux pane of the Task's Workspace: it outlives the app, and
 closing its Tab ends it. An Agent session Tab shows the Conversation or the Agent's own
 terminal. The phone has the same Tabs; its Terminal, like the Mac's, is a Session that attaches
@@ -216,11 +216,45 @@ _Avoid_: note, post, record
 **Document**:
 A file shown in a Tab of a Task, for reading and editing. It lives either in the Vault, as
 Markdown, or on a Host, as a file an Agent wrote.
-Clicking a path in a Conversation opens it as a Document in the same Task. Markdown and
+Clicking a path in a Conversation opens it as a Document in the same Task; on the Mac a
+folder opens in the Task's Files Tab instead. Markdown and
 HTML switch between reading and editing; any other text file opens in a code editor, and
-images and binaries open read-only. A Task keeps every Document it has opened, so a closed one can
-be reopened.
+every other file is shown read-only, on the Mac in whatever form it can preview. A Task
+keeps every Document it has opened, so a closed one can be reopened.
 _Avoid_: note, page, file
+
+**Files**:
+A Tab on the Mac with two Sides, for moving, copying and looking at files across Machines,
+as in Total Commander. Like any Tab it belongs to a Task and is kept in its Vault, but the
+phone never shows it.
+_Avoid_: file manager, commander, explorer
+
+**Side**:
+One half of a Files Tab: one folder on one Machine, listed, with the file picked in it.
+Each Side picks its own Machine and keeps it while that Machine is away. One Side has the
+focus at a time.
+_Avoid_: pane, panel
+
+**Machine**:
+Somewhere Sesh reaches files: the Mac, a Host, or an iPhone or iPad the Mac can see, plugged
+in or on its Wi-Fi. Only the Mac and Hosts run shells and Agents; an iPhone or iPad only
+holds files, and of those a Side reaches two folders: Media, where the camera's originals can
+be read but not changed, and Apps, one folder for each app that shares its files. The phone
+Sesh runs on is not a Machine to itself.
+_Avoid_: place, location, device (a device is a Mac or phone running Sesh)
+
+**Preview**:
+The one Document Tab a Files Tab opens files in, showing whichever file was opened last
+from either Side. It becomes an ordinary Document, kept by its Task, once the user edits or
+keeps it; until then the Task does not remember it and the phone does not show it.
+_Avoid_: quick view, peek
+
+**Transfer**:
+One copy or move of files between Machines, run in the background on the Mac. A download to
+the Mac's Downloads folder is a Transfer too. Every Transfer sits on one list, kept until
+the user clears it or quits, and a file whose name is taken at its target gets a number
+added instead of replacing the one there. Quitting stops a running Transfer.
+_Avoid_: job, operation, download (on its own); an Upload is the phone's own
 
 **Conflict copy**:
 The losing text kept when two devices edited the same Entry or Document. It sits beside the

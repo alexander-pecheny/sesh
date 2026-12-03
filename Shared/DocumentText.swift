@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// A Document's text as its Tab shows and edits it: Markdown kept in the Vault, or a file on a
 /// machine that the Vault remembers the last text of. Edits to a file go to the file itself
@@ -13,9 +14,17 @@ final class DocumentText: ObservableObject {
     @Published var clash: String?
     @Published private(set) var saving = false
     @Published private(set) var image: PlatformImage?
+    /// A file that is not text, which the Mac previews from a local copy.
+    @Published private(set) var binary = false
+    /// That local copy, once fetched.
+    @Published var copy: URL?
+    /// How far the copy has come, while it is being fetched.
+    @Published var fetching: Double?
+    /// The size of a file too large to fetch without asking.
+    @Published var large: Int64?
 
     let vault: Vault
-    let id: String
+    private(set) var id: String
     /// Unsaved edits, kept across restarts: what `keep` saved before, and how to save them.
     var kept = ""
     /// The Vault Document's seq when its text was read, which a save builds on.
@@ -24,6 +33,15 @@ final class DocumentText: ObservableObject {
 
     /// A file a folder's browser shows, which no Record remembers.
     private var loose: (path: String, machine: Machine)?
+    /// How to read and write a file on a machine that runs no commands, such as an iPhone.
+    private(set) var source: Source?
+
+    struct Source {
+        let read: () async throws -> Data
+        let write: (Data) async throws -> Void
+        /// The Mac's own handle on the files behind it.
+        var files: AnyObject?
+    }
     /// Where its browser was left, which outlives the browser when the user switches Tabs.
     var browsed: (folder: String, picked: String?, files: [String: DocumentText])?
     /// Where its Tab was scrolled to, for the Tab to come back to.
@@ -34,11 +52,27 @@ final class DocumentText: ObservableObject {
         self.id = id
     }
 
-    init(vault: Vault, path: String, machine: Machine) {
+    init(vault: Vault, path: String, machine: Machine, source: Source? = nil) {
         self.vault = vault
         id = ""
         loose = (path, machine)
+        self.source = source
     }
+
+    /// Makes a loose file a Document of `task`, as a kept Preview becomes; one with a `source` cannot be.
+    func adopt(task: String) -> Record? {
+        guard let loose, source == nil else { return nil }
+        let alias = loose.machine.alias
+        let record = vault.children(.document, task: task).first { $0.body.path == loose.path && $0.body.machine == alias }
+            ?? vault.create(.document, .init(title: (loose.path as NSString).lastPathComponent, task: task, machine: alias, path: loose.path))
+        id = record.id
+        self.loose = nil
+        if let base { remember(base) }
+        return record
+    }
+
+    /// Whether the file can become a Document of its Task.
+    var adoptable: Bool { loose != nil && source == nil }
 
     var record: Record? { loose == nil ? vault.records[id] : nil }
     var path: String? { loose?.path ?? record?.body.path }
@@ -53,7 +87,7 @@ final class DocumentText: ObservableObject {
     /// Any other text file, which opens straight in the code editor.
     var code: Bool { !markdown && !html && !picture }
     /// A file is read-only while its machine cannot be reached or it is not text.
-    var editable: Bool { !picture && unreachable == nil && loaded }
+    var editable: Bool { !picture && !binary && unreachable == nil && loaded }
 
     private static let binary: Int32 = 3
 
@@ -70,6 +104,10 @@ final class DocumentText: ObservableObject {
             started = record.seq
             return text = record.body.text ?? ""
         }
+        #if os(macOS)
+        if !picture, Self.opaque(path) { return (binary, unreachable) = (true, nil) }
+        #endif
+        if let source { return await read(path, from: source) }
         if picture {
             image = await machine.read(path).flatMap(PlatformImage.init(data:))
             unreachable = image == nil ? "\((path as NSString).lastPathComponent) could not be read from \(machine.title)." : nil
@@ -79,7 +117,11 @@ final class DocumentText: ObservableObject {
         let file = shellPath(path)
         let ran = await machine.run("if [ -s \(file) ] && ! grep -qI . \(file); then exit \(Self.binary); fi; cat -- \(file)")
         if ran.status == Self.binary {
+            #if os(macOS)
+            (binary, unreachable) = (true, nil)
+            #else
             unreachable = "\((path as NSString).lastPathComponent) is not a text file, so Sesh does not show it."
+            #endif
         } else if ran.ok {
             text = ran.out
             base = ran.out
@@ -88,6 +130,29 @@ final class DocumentText: ObservableObject {
         } else {
             text = record?.body.text ?? ""
             unreachable = "Showing the last copy Sesh saw: \(machine.title) could not be read (\(ran.problem))."
+        }
+    }
+
+    /// A file whose kind says it is not text, such as a video or a PDF, so reading it as text would be wasted.
+    static func opaque(_ path: String) -> Bool {
+        guard let type = UTType(filenameExtension: (path as NSString).pathExtension), !type.isDynamic else { return false }
+        return !type.conforms(to: .text)
+    }
+
+    private func read(_ path: String, from source: Source) async {
+        let name = (path as NSString).lastPathComponent
+        do {
+            let data = try await source.read()
+            if picture {
+                image = PlatformImage(data: data)
+                unreachable = image == nil ? "\(name) is not a picture Sesh can show." : nil
+            } else if let read = String(data: data, encoding: .utf8), !data.prefix(8192).contains(0) {
+                (text, base, unreachable) = (read, read, nil)
+            } else {
+                (binary, unreachable) = (true, nil)
+            }
+        } catch {
+            unreachable = error.localizedDescription
         }
     }
 
@@ -103,6 +168,16 @@ final class DocumentText: ObservableObject {
         }
         saving = true
         defer { saving = false }
+        if let source {
+            do {
+                if !force, let now = try? await source.read(), let now = String(data: now, encoding: .utf8), now != base { return clash = now }
+                try await source.write(Data(text.utf8))
+                (unreachable, base) = (nil, text)
+            } catch {
+                unreachable = "Not saved: \(error.localizedDescription)"
+            }
+            return
+        }
         if !force {
             let now = await machine.run("cat -- \(shellPath(path))")
             if now.ok, now.out != base { return clash = now.out }

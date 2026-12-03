@@ -104,7 +104,7 @@ struct NewTabSheet: View {
             }
             Section {
                 Picker("New", selection: $tab) {
-                    ForEach(NewTab.allCases) { Text($0.title).tag($0) }
+                    ForEach(NewTab.offered) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 if tab == .session {
@@ -271,7 +271,7 @@ struct NewTabSheet: View {
     private var confirm: String {
         switch tab {
         case .session: linked == nil ? "Start" : "Clone and Start"
-        case .terminal, .document: "Open"
+        case .terminal, .document, .files: "Open"
         }
     }
 
@@ -285,6 +285,11 @@ struct NewTabSheet: View {
         case .document:
             let document = vault.create(.document, .init(title: "Untitled", text: "", task: task.id, edited: 0))
             library.open(.document(document.id), in: task.id)
+            dismiss()
+        case .files:
+            #if os(macOS)
+            library.openFiles(nil, on: machine?.alias, in: task.id)
+            #endif
             dismiss()
         }
     }

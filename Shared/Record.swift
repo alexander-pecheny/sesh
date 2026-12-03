@@ -46,6 +46,8 @@ struct Record: Codable, Identifiable, Equatable {
         /// Whether the Agent runs without asking permission: a Vault's default in its settings,
         /// or an Agent session's own choice; nil is yes.
         var bypass: Bool?
+        /// A Files Tab's two Sides, left first.
+        var sides: [FileSide]?
     }
 
     let id: String
@@ -56,6 +58,13 @@ struct Record: Codable, Identifiable, Equatable {
 
     /// The Vault's one Scratchpad, a Task for quick Agent sessions and Terminals outside every other.
     var scratchpad: Bool { kind == .task && body.kind == "scratchpad" }
+}
+
+/// Where one Side of a Files Tab looks: the Mac when `machine` is nil, a Host by its ssh alias,
+/// or an iPhone or iPad as `phone:` and its UDID.
+struct FileSide: Codable, Equatable {
+    var machine: String?
+    var path: String
 }
 
 /// Text matching `pattern` in an Agent's message links to `url`, where `$0` is the match

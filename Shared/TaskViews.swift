@@ -43,6 +43,7 @@ extension TabItem {
             return "\(title) on \(TaskActions.machine(record.body.machine).title)"
         case .document(let id): return vault.records[id]?.body.title ?? "Untitled"
         case .subagent(_, _, let title), .found(_, _, _, let title): return title
+        case .preview: return "Preview"
         }
     }
 }
