@@ -1,0 +1,175 @@
+import SwiftUI
+
+/// A new Tab: a message box to write in at once, and under it what the Tab will be and where,
+/// each a menu that starts the Agent again when it changes.
+struct NewAgentTabView: View {
+    @EnvironmentObject private var library: Library
+    @Environment(\.flavour) private var flavour
+    @ObservedObject var tab: NewAgentTab
+    @FocusState private var focused: Bool
+    @State private var picking = false
+    @State private var problem: String?
+
+    private var agent: String { tab.agent.title }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            status
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: Metric.gap) {
+                box
+                choices
+            }
+            .padding(.horizontal, Metric.pad)
+            .padding(.vertical, Metric.gap)
+            .background(flavour(.mantle), ignoresSafeAreaEdges: .vertical)
+        }
+        .background(flavour(.base), ignoresSafeAreaEdges: .vertical)
+        .onAppear { focused = true }
+        .sheet(isPresented: $picking) {
+            FolderPicker(machine: TaskActions.machine(tab.machine), start: tab.repo ?? tab.recents.first ?? "~", home: nil) { tab.repo = $0 }
+        }
+        .alert("Sesh could not open it", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(problem ?? "") }
+    }
+
+    @ViewBuilder private var status: some View {
+        VStack(spacing: Metric.gap) {
+            switch tab.state {
+            case .starting:
+                HStack(spacing: Metric.gap) {
+                    ProgressView().controlSize(.small)
+                    Text("Starting \(agent) in \(tab.place)")
+                }
+                if tab.sending != nil {
+                    Text("Your message goes as soon as \(agent) is ready.").foregroundStyle(flavour(.overlay1))
+                    Button("Edit It") { tab.unsend() }
+                }
+            case .ready: Text("\(agent) is ready in \(tab.place)")
+            case .waiting: Text("\(agent) starts on a new branch of \(tab.place) when you send.")
+            case .failed(let failure):
+                Text("Sesh could not start \(agent) in \(tab.place)")
+                Text(failure).font(.system(size: Metric.caption, design: .monospaced)).foregroundStyle(flavour(.subtext0)).textSelection(.enabled)
+                Button("Try Again") { tab.warm() }
+            }
+        }
+        .font(.ui(Metric.label))
+        .foregroundStyle(flavour(.subtext0))
+        .multilineTextAlignment(.center)
+        .padding(Metric.wide)
+    }
+
+    private var box: some View {
+        HStack(alignment: .bottom, spacing: Metric.gap) {
+            TextField("Message \(agent)", text: $tab.text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.ui(Metric.title))
+                .lineLimit(1...12)
+                .focused($focused)
+                .onSubmit { tab.send() }
+                .disabled(tab.sending != nil)
+                .padding(.horizontal, Metric.pad)
+                .padding(.vertical, Metric.gap)
+                .frame(minHeight: Metric.control)
+                .background(flavour(.base), in: .rect(cornerRadius: Metric.control / 2))
+                .foregroundStyle(flavour(.text))
+            let empty = tab.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tab.sending != nil
+            Button { tab.send() } label: {
+                Image.lucide("arrow-up", size: 18)
+                    .foregroundStyle(flavour(.base))
+                    .frame(width: Metric.control, height: Metric.control)
+                    .background(flavour(.mauve).opacity(empty ? 0.4 : 1), in: .circle)
+            }
+            .buttonStyle(.plain)
+            .disabled(empty)
+            .help("Send")
+        }
+    }
+
+    /// What the Tab will be and where, in one row of menus.
+    private var choices: some View {
+        HStack(spacing: Metric.wide) {
+            Menu {
+                ForEach(NewTab.offered.filter { $0 != .session }) { kind in
+                    Button(kind.title) { become(kind) }
+                }
+            } label: { Label("Agent session", systemImage: "bubble.left.and.text.bubble.right") }
+            Menu {
+                ForEach(Agent.allCases) { agent in Button(agent.title) { tab.agent = agent } }
+            } label: { Label(agent, systemImage: "sparkles") }
+            if tab.machines.count > 1 {
+                Menu {
+                    ForEach(tab.machines) { machine in Button(machine.title) { tab.machine = machine.alias } }
+                } label: { Label(TaskActions.machine(tab.machine).title, systemImage: "desktopcomputer") }
+            }
+            if !tab.scratchpad { folder }
+            more
+            Spacer()
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .font(.ui(Metric.note))
+        .disabled(tab.sending != nil)
+    }
+
+    private var folder: some View {
+        Menu {
+            ForEach(tab.recents, id: \.self) { repo in Button(repo) { tab.repo = repo } }
+            Divider()
+            Button("Choose a Folder…") { picking = true }
+            Button("No Folder") { tab.repo = nil }
+            Divider()
+            Button("Clone a Repository…") {
+                library.close(.new(tab.id), in: tab.task)
+                NotificationCenter.default.post(name: .newTabSheet, object: tab.task)
+            }
+        } label: {
+            Label(tab.repo.map { ($0 as NSString).lastPathComponent } ?? "No folder", systemImage: "folder")
+        }
+        .help(tab.repo ?? "The Agent works in the home folder")
+    }
+
+    private var more: some View {
+        Menu {
+            if tab.repo != nil { Toggle("New Branch of Its Own", isOn: $tab.parallel) }
+            if tab.agent.asks {
+                Toggle("Skip Permissions", isOn: Binding { tab.bypass ?? tab.vault.settings.body.bypass ?? true } set: { tab.bypass = $0 })
+            }
+            if tab.agent == .claude {
+                Toggle("Remote Control", isOn: Binding { tab.remote ?? tab.vault.settings.body.remote ?? true } set: { tab.remote = $0 })
+            }
+        } label: { Image(systemName: "ellipsis.circle") }
+        .help("More choices")
+    }
+
+    /// Turns the Tab into another kind, in its place, taking the warm Agent back.
+    private func become(_ kind: NewTab) {
+        let (task, old, vault) = (tab.task, TabItem.new(tab.id), tab.vault)
+        tab.close()
+        switch kind {
+        case .session: break
+        case .terminal:
+            guard let record = tab.record else { return }
+            Task {
+                if let failed = await library.openTerminal(in: record, on: TaskActions.machine(tab.machine)) {
+                    problem = failed
+                    return tab.warm()
+                }
+                if let made = library.current[task] { library.turn(old, into: made, in: task) }
+            }
+        case .document:
+            let document = vault.create(.document, .init(title: "Untitled", text: "", task: task, edited: 0))
+            library.turn(old, into: .document(document.id), in: task)
+        case .files:
+            library.openFiles(nil, on: tab.machine, in: task)
+            if let made = library.current[task] { library.turn(old, into: made, in: task) }
+        }
+    }
+}
+
+extension Notification.Name {
+    /// Asks the Task it names to show the New Tab sheet, for what the new Tab's menus leave out.
+    static let newTabSheet = Notification.Name("newTabSheet")
+}

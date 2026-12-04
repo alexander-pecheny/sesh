@@ -13,23 +13,33 @@ enum TabItem: Hashable, Identifiable, Codable {
     case found(machine: String?, path: String, agent: String, title: String)
     /// The file a Files Tab, named by its record, last opened, on the Mac only until it is kept.
     case preview(String)
+    /// A Tab before its first message, on this device only (NewAgentTab).
+    case new(String)
 
     var id: Self { self }
 
     var preview: Bool { if case .preview = self { true } else { false } }
 
+    /// Whether the Tab reopens after a restart; a Preview and a new Tab hold only what this run made.
+    var kept: Bool {
+        switch self {
+        case .preview, .new: false
+        default: true
+        }
+    }
+
     /// The Agent session or Document shown, the only Tabs that can move to another Task.
     var record: String? {
         switch self {
         case .session(let id), .document(let id): id
-        case .journal, .terminal, .subagent, .found, .preview: nil
+        case .journal, .terminal, .subagent, .found, .preview, .new: nil
         }
     }
 
     /// Whether every device shows the Tab; a subagent's or a found Transcript's is opened on one device.
     var shared: Bool {
         switch self {
-        case .subagent, .found, .preview: false
+        case .subagent, .found, .preview, .new: false
         default: true
         }
     }
@@ -41,7 +51,7 @@ enum TabItem: Hashable, Identifiable, Codable {
         case .terminal(let id): vault.records[id].map { $0.body.machine == nil } ?? false
         case .document(let id): vault.records[id].map { $0.body.machine == nil && $0.body.path != nil } ?? false
         case .found(let machine, _, _, _): machine == nil
-        case .preview: true
+        case .preview, .new: true
         case .journal, .session, .subagent: false
         }
     }
@@ -58,6 +68,7 @@ enum TabItem: Hashable, Identifiable, Codable {
         case .subagent: "person.2"
         case .found: "bubble.left.and.text.bubble.right"
         case .preview: "eye"
+        case .new: "plus.bubble"
         }
     }
 
@@ -79,7 +90,7 @@ enum TabItem: Hashable, Identifiable, Codable {
             guard let record = vault.records[id] else { return nil }
             own = record.body
         case .journal, .document: own = main
-        case .found, .preview: return nil
+        case .found, .preview, .new: return nil
         }
         guard let path = own.path else { return nil }
         let branch = own.branch ?? (own.machine == main.machine && path == main.path ? main.branch : nil)
@@ -179,7 +190,8 @@ struct ReopenMenu {
     let sections: [Section]
 
     init(task: String, in vault: some Records, ended: (Record) -> Bool, reachable: (Record) -> Bool = { _ in true }) {
-        let sessions = vault.children(.session, task: task).sorted { ($0.body.position ?? 0) < ($1.body.position ?? 0) }
+        let sessions = vault.children(.session, task: task).filter { $0.body.unsent == nil }
+            .sorted { ($0.body.position ?? 0) < ($1.body.position ?? 0) }
         let reopen = { (title: String, records: [Record]) in
             Section(title: title, items: records.map { record in
                 Item(title: record.body.title ?? (record.kind == .session ? "Agent session" : "Untitled"),

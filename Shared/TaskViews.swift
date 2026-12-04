@@ -11,10 +11,11 @@ struct NewTabButton<Label: View>: View {
     @State private var opening = false
 
     var body: some View {
-        Button { shown = .init() } label: { label(opening) }
+        Button(action: new) { label(opening) }
             .disabled(opening)
             #if os(macOS)
-            .onReceive(NotificationCenter.default.publisher(for: .newTab)) { if $0.object as? String == task.id, shown == nil { shown = .init() } }
+            .onReceive(NotificationCenter.default.publisher(for: .newTab)) { if $0.object as? String == task.id { new() } }
+            .onReceive(NotificationCenter.default.publisher(for: .newTabSheet)) { if $0.object as? String == task.id { shown = .init() } }
             #endif
             .sheet(item: $shown) { shown in
                 NewTabSheet(vault: vault, task: task, shown: shown, failed: { self.shown = $0 }, terminal: openTerminal)
@@ -22,6 +23,15 @@ struct NewTabButton<Label: View>: View {
             .alert("Sesh could not start it", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(problem ?? "") }
+    }
+
+    /// On the Mac a new Tab opens at once, its choices under its message box; the phone asks first.
+    private func new() {
+        #if os(macOS)
+        library.openNew(in: task.id)
+        #else
+        shown = .init()
+        #endif
     }
 
     private func openTerminal(on machine: Machine) {
@@ -47,6 +57,7 @@ extension TabItem {
         case .document(let id): return vault.records[id]?.body.title ?? "Untitled"
         case .subagent(_, _, let title), .found(_, _, _, let title): return title
         case .preview: return "Preview"
+        case .new: return "New Tab"
         }
     }
 }

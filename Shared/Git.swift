@@ -38,6 +38,12 @@ enum Git {
         return ran.ok ? Set(ran.out.split(separator: "\n").map(String.init)) : []
     }
 
+    /// Every checkout of `repo`, its own and its linked worktrees.
+    static func worktrees(of repo: String, on runner: Runner) async -> Set<String> {
+        let ran = await runner.run("git -C \(shellPath(repo)) worktree list --porcelain")
+        return Set(ran.out.split(separator: "\n").filter { $0.hasPrefix("worktree ") }.map { String($0.dropFirst("worktree ".count)) })
+    }
+
     /// A new linked worktree of `repo` at `path` on a new `branch`, from `base` or else from what
     /// `repo` has checked out.
     static func addWorktree(_ path: String, branch: String, from base: String?, of repo: String, on runner: Runner) async -> Ran {

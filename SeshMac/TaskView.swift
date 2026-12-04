@@ -162,6 +162,8 @@ private struct TabContent: View {
             } else {
                 DocumentTab(document: library.document(document, in: vault)).id(document)
             }
+        case .new(let id):
+            if let new = library.newTabs[id] { NewAgentTabView(tab: new).id(id) }
         case .preview(let files):
             if let preview = library.previews[files] {
                 DocumentTab(document: preview, keep: { library.keepPreview(of: files, in: task) }).id(ObjectIdentifier(preview))
