@@ -14,6 +14,8 @@ struct Sidebar: View {
     @State private var leaving: Task<Void, Never>?
     /// The Tasks picked to close together, while the sidebar is in Select mode.
     @State private var picked: Set<String>?
+    /// The Task last clicked in Select mode, where a Shift-click's span starts.
+    @State private var anchor: String?
 
     struct Closing: Identifiable {
         let id = UUID()
@@ -107,16 +109,43 @@ struct Sidebar: View {
         }
     }
 
-    /// The open Task, or in Select mode a click that picks a Task or puts it back.
+    /// The open Task, or in Select mode a click that picks a Task or puts it back, and a
+    /// Shift-click that picks every Task shown from the last click on. Either click with Shift or
+    /// Command starts Select mode from the open Task.
     private var selection: Binding<String?> {
         Binding {
             picked == nil ? library.selection : nil
         } set: { id in
+            let keys = NSEvent.modifierFlags
+            if picked == nil, let id, let open = library.selection, open != id, pickable(id), pickable(open),
+               !keys.isDisjoint(with: [.shift, .command]) {
+                (picked, anchor) = ([open], open)
+            }
             guard var set = picked else { return library.selection = id }
             guard let id, pickable(id) else { return }
-            set.formSymmetricDifference([id])
-            picked = set
+            if keys.contains(.shift), let anchor { set.formUnion(span(from: anchor, to: id)) } else { set.formSymmetricDifference([id]) }
+            (picked, anchor) = (set, id)
         }
+    }
+
+    /// The pickable Tasks the sidebar shows from one to the other, both included.
+    private func span(from start: String, to end: String) -> [String] {
+        let ranks = order.isEmpty ? library.order() : order
+        guard let one = ranks[start], let other = ranks[end] else { return [end] }
+        let range = min(one, other)...max(one, other)
+        return ranks.filter { range.contains($0.value) && pickable($0.key) && shown($0.key) }.map(\.key)
+    }
+
+    /// Whether no folded Vault or folder hides the Task.
+    private func shown(_ id: String) -> Bool {
+        guard let vault = library.vault(of: id) else { return false }
+        var parent = vault.records[id]?.body.parent
+        var keys = ["open." + vault.name]
+        while let folder = parent {
+            keys.append("open." + folder)
+            parent = vault.records[folder]?.body.parent
+        }
+        return keys.allSatisfy { UserDefaults.standard.object(forKey: $0) as? Bool ?? true }
     }
 
     private func pickable(_ id: String) -> Bool {
