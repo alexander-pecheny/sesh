@@ -105,6 +105,16 @@ final class SessionLogTests: XCTestCase {
         XCTAssertTrue(log.rows[0].contains("s1"))
     }
 
+    func testSuccessiveToolCallsAndTheThoughtsBetweenThemShareOneRow() {
+        var log = SessionLog()
+        [item("b1", ord: 1, seq: 1, kind: "tool", extra: ["tool": "bash"]), item("k", ord: 2, seq: 2, kind: "thinking"),
+         item("e1", ord: 3, seq: 3, kind: "tool", extra: ["tool": "edit"]), item("t", ord: 4, seq: 4, text: "done"),
+         item("b2", ord: 5, seq: 5, kind: "tool", extra: ["tool": "bash"])].forEach { log.feed($0) }
+        XCTAssertEqual(log.rows.map(\.id), ["b1", "t", "b2"])
+        XCTAssertEqual(log.rows[0].entries.map(\.id), ["b1", "k", "e1"])
+        guard case .entry = log.rows[2].content else { return XCTFail("a lone tool call keeps its own card") }
+    }
+
     func testAGoneItemVanishes() {
         var log = SessionLog()
         log.feed(item("live.1.9", ord: 1, seq: 1, final: false, entry: "live.1", text: "maybe"))
