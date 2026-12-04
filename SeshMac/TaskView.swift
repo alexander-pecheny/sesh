@@ -199,12 +199,13 @@ private struct TabContent: View {
     }
 }
 
-/// Under an Agent session, as under a new Tab: what the Tab is and where, a menu each. Either
+/// Under an Agent session, as under a new Tab: what the Tab is and where, a menu each. Every
 /// change stops the Agent, so turning the Tab into another kind, or moving a busy Agent, asks first.
 private struct SessionBar: View {
     enum Change: Hashable {
         case kind(NewTab)
         case machine(Machine)
+        case folder(String)
     }
 
     @EnvironmentObject private var library: Library
@@ -214,6 +215,7 @@ private struct SessionBar: View {
     @State private var asked: Change?
     @State private var working = false
     @State private var problem: String?
+    @State private var picking = false
 
     private var here: Machine { TaskActions.machine(session.body.machine) }
     private var task: Record? { session.body.task.flatMap { vault.records[$0] } }
@@ -230,8 +232,8 @@ private struct SessionBar: View {
                         Button(machine.title) { ask(.machine(machine)) }.disabled(machine == here)
                     }
                 } label: { Label(here.title, systemImage: "desktopcomputer") }
-                .help(session.body.path ?? "")
             }
+            if let task { folder(of: task) }
             if working { ProgressView().controlSize(.small) }
             Spacer()
         }
@@ -247,6 +249,9 @@ private struct SessionBar: View {
                 if let asked { run(asked) }
             }
         } message: { Text(warning) }
+        .sheet(isPresented: $picking) {
+            FolderPicker(machine: here, start: session.body.path ?? "~", home: nil) { ask(.folder($0)) }
+        }
         .alert("Sesh could not do it", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(problem ?? "") }
@@ -256,6 +261,7 @@ private struct SessionBar: View {
         switch asked {
         case .kind(let kind): "Close this Agent session and open \(kind.title) in its place?"
         case .machine(let machine): "Move this Agent session to \(machine.title)?"
+        case .folder(let folder): "Move this Agent session to \((folder as NSString).lastPathComponent)?"
         case nil: ""
         }
     }
@@ -263,8 +269,22 @@ private struct SessionBar: View {
     private var warning: String {
         switch asked {
         case .machine(let machine): "\(agent) is working. It stops, and starts again on \(machine.title) from its Transcript."
+        case .folder(let folder): "\(agent) is working. It stops, and starts again in \(folder) from its Transcript."
         default: "\(agent) stops. Its Conversation stays in the Task, to reopen and resume later."
         }
+    }
+
+    private func folder(of task: Record) -> some View {
+        let path = session.body.path
+        return Menu {
+            ForEach(TaskActions.recentRepos(for: task, on: session.body.machine, home: nil, in: vault, library: library).filter { $0 != path },
+                    id: \.self) { repo in Button(repo) { ask(.folder(repo)) } }
+            Divider()
+            Button("Choose a Folder…") { picking = true }
+        } label: {
+            Label(path.map { ($0 as NSString).lastPathComponent } ?? "Home folder", systemImage: "folder")
+        }
+        .help(path ?? "")
     }
 
     /// An idle Agent moves at once.
@@ -280,6 +300,7 @@ private struct SessionBar: View {
             switch change {
             case .kind(let kind): problem = await library.replace(.session(session.id), with: kind, in: task, on: session.body.machine)
             case .machine(let machine): await library.resume(vault.records[session.id] ?? session, as: .on(machine))
+            case .folder(let folder): await library.resume(vault.records[session.id] ?? session, as: .here, in: folder)
             }
             working = false
         }
@@ -296,6 +317,7 @@ private struct TerminalBar: View {
     @State private var asked: Machine?
     @State private var moving = false
     @State private var problem: String?
+    @State private var picking = false
 
     private var here: Machine { TaskActions.machine(terminal.body.machine) }
 

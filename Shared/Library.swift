@@ -607,14 +607,14 @@ final class Library: ObservableObject {
     }
 
     /// Starts an ended session's Agent again elsewhere or as a fork, from the Vault's copy of
-    /// its last Transcript. Moved, it stays the same session; a fork is a new one beside it.
-    func resume(_ session: Record, as resumption: Resumption) async {
-        guard resumption != .here else { return await resume(session) }
+    /// its last Transcript, in `folder` if one is given. Moved, it stays the same session; a fork is a new one beside it.
+    func resume(_ session: Record, as resumption: Resumption, in folder: String? = nil) async {
+        guard resumption != .here || folder != nil else { return await resume(session) }
         guard let vault = vault(of: session.id), let agent = session.body.agent.flatMap(Agent.init),
               let copy = copy(of: session), let task = session.body.task else { return }
         await vault.copier.copy([session])
         let target = if case .on(let machine) = resumption { machine } else { TaskActions.machine(session.body.machine) }
-        guard let placed = await place(copy, agent: agent, from: vault.machine, on: target, fork: resumption == .fork, in: vault) else { return }
+        guard let placed = await place(copy, agent: agent, from: vault.machine, on: target, fork: resumption == .fork, folder: folder, in: vault) else { return }
         var record = vault.records[session.id] ?? session
         if resumption == .fork {
             record = vault.create(.session, .init(title: "\(record.body.title ?? agent.title) (fork)", task: task,
@@ -645,9 +645,10 @@ final class Library: ObservableObject {
         await resume(session)
     }
 
-    private func place(_ path: String, agent: Agent, from source: Machine, on target: Machine, fork: Bool, in vault: Vault) async -> Placed? {
+    private func place(_ path: String, agent: Agent, from source: Machine, on target: Machine, fork: Bool, folder: String? = nil,
+                       in vault: Vault) async -> Placed? {
         let config = source == target ? TaskActions.claudeConfig(of: path) : TaskActions.claudeConfig(vault, on: target)
-        switch await TaskActions.place(path, agent: agent, from: source, on: target, fork: fork, config: config) {
+        switch await TaskActions.place(path, agent: agent, from: source, on: target, fork: fork, config: config, folder: folder) {
         case .success(let placed): return placed
         case .failure(let failure):
             resumeProblem = failure.message

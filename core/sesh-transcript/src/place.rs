@@ -26,12 +26,12 @@ impl Placed {
 }
 
 /// Writes `file` into the Agent's folder under `home`, Claude's in `config`, with its folder
-/// moved to one that exists here. A fork, or a Transcript that has gone its own way here since,
+/// moved to `folder`, or else to one that exists here. A fork, or a Transcript that has gone its own way here since,
 /// gets a new session id; one that only grew replaces the shorter copy here.
-pub fn place(agent: Agent, file: &Path, home: &Path, config: Option<&Path>, fork: bool) -> Result<Placed> {
+pub fn place(agent: Agent, file: &Path, home: &Path, config: Option<&Path>, folder: Option<&Path>, fork: bool) -> Result<Placed> {
     let (session, cwd) = head(agent, file)?;
     let was = cwd.ok_or_else(|| Error(format!("{} names no folder", file.display())))?;
-    let cwd = settle(Path::new(&was), home);
+    let cwd = folder.map_or_else(|| settle(Path::new(&was), home), Path::to_path_buf);
     let text = std::fs::read_to_string(file)?;
     let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let write = |id: &str| -> Result<Option<Placed>> {
@@ -183,12 +183,23 @@ mod tests {
         let home = Home::new("claude");
         std::fs::create_dir_all(home.0.join("zoo/src")).unwrap();
         let file = claude(&home, &["Feed the walrus"]);
-        let placed = place(Agent::Claude, &file, &home.0, None, false).unwrap();
+        let placed = place(Agent::Claude, &file, &home.0, None, None, false).unwrap();
         assert_eq!((placed.session.as_str(), &placed.cwd), ("abc", &home.0.join("zoo/src")));
         assert_eq!(placed.path, home.0.join(".claude/projects").join(project_dir_name(&home.0.join("zoo/src"))).join("abc.jsonl"));
         let line: Value = serde_json::from_str(std::fs::read_to_string(&placed.path).unwrap().lines().next().unwrap()).unwrap();
         assert_eq!(line["cwd"], home.0.join("zoo/src").to_string_lossy().as_ref());
         assert_eq!(line["sessionId"], "abc");
+    }
+
+    #[test]
+    fn a_claude_transcript_moves_to_the_folder_asked_for() {
+        let home = Home::new("asked");
+        let folder = home.0.join("elsewhere");
+        let placed = place(Agent::Claude, &claude(&home, &["Feed the walrus"]), &home.0, None, Some(&folder), false).unwrap();
+        assert_eq!(placed.cwd, folder);
+        assert_eq!(placed.path, home.0.join(".claude/projects").join(project_dir_name(&folder)).join("abc.jsonl"));
+        let line: Value = serde_json::from_str(std::fs::read_to_string(&placed.path).unwrap().lines().next().unwrap()).unwrap();
+        assert_eq!(line["cwd"], folder.to_string_lossy().as_ref());
     }
 
     #[test]
@@ -202,11 +213,11 @@ mod tests {
     #[test]
     fn a_grown_transcript_replaces_its_copy_and_a_diverged_one_is_forked() {
         let home = Home::new("diverge");
-        let first = place(Agent::Claude, &claude(&home, &["one"]), &home.0, None, false).unwrap();
-        let grown = place(Agent::Claude, &claude(&home, &["one", "two"]), &home.0, None, false).unwrap();
+        let first = place(Agent::Claude, &claude(&home, &["one"]), &home.0, None, None, false).unwrap();
+        let grown = place(Agent::Claude, &claude(&home, &["one", "two"]), &home.0, None, None, false).unwrap();
         assert_eq!((grown.session.as_str(), &grown.path), ("abc", &first.path));
         assert_eq!(std::fs::read_to_string(&grown.path).unwrap().lines().count(), 2);
-        let other = place(Agent::Claude, &claude(&home, &["one", "three"]), &home.0, None, false).unwrap();
+        let other = place(Agent::Claude, &claude(&home, &["one", "three"]), &home.0, None, None, false).unwrap();
         assert_ne!(other.session, "abc");
         assert_eq!(other.path.file_name().unwrap().to_string_lossy(), format!("{}.jsonl", other.session));
         let line: Value = serde_json::from_str(std::fs::read_to_string(&other.path).unwrap().lines().last().unwrap()).unwrap();
@@ -221,7 +232,7 @@ mod tests {
         let file = home.0.join(&name);
         let meta = json!({"type": "session_meta", "payload": {"id": id, "cwd": "/gone/elsewhere"}});
         std::fs::write(&file, format!("{meta}\n")).unwrap();
-        let placed = place(Agent::Codex, &file, &home.0, None, true).unwrap();
+        let placed = place(Agent::Codex, &file, &home.0, None, None, true).unwrap();
         assert_ne!(placed.session, id);
         assert_eq!(placed.cwd, home.0);
         let expected = home.0.join(".codex/sessions/2026/11/02").join(name.replace(id, &placed.session));
