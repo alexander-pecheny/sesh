@@ -685,6 +685,14 @@ final class Library: ObservableObject {
         }
     }
 
+    /// Opens a Terminal on `machine` in the place of the Terminal `id`, whose shell ends.
+    func moveTerminal(_ id: String, to machine: Machine, in task: Record) async -> String? {
+        if let problem = await openTerminal(in: task, on: machine) { return problem }
+        if let made = current[task.id], made != .terminal(id) { turn(.terminal(id), into: made, in: task.id) }
+        closeTerminal(id)
+        return nil
+    }
+
     /// Closing a Terminal Tab ends its shell; the record goes with it.
     private func closeTerminal(_ id: String) {
         terminals.forget(id)

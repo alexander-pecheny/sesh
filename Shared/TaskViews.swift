@@ -16,6 +16,13 @@ struct NewTabButton<Label: View>: View {
             #if os(macOS)
             .onReceive(NotificationCenter.default.publisher(for: .newTab)) { if $0.object as? String == task.id { new() } }
             .onReceive(NotificationCenter.default.publisher(for: .newTabSheet)) { if $0.object as? String == task.id { shown = .init() } }
+            .contextMenu {
+                Button("Agent Session") { library.openNew(in: task.id) }
+                Button("Terminal") { openTerminal(on: TaskActions.lastMachine(for: task, in: vault, library: library) ?? .mac) }
+                Button("Files") { library.openFiles(nil, on: nil, in: task.id) }
+                Divider()
+                Button("More Choices…") { shown = .init() }
+            }
             #endif
             .sheet(item: $shown) { shown in
                 NewTabSheet(vault: vault, task: task, shown: shown, failed: { self.shown = $0 }, terminal: openTerminal)

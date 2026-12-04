@@ -146,10 +146,10 @@ enum NewTab: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    /// Files is a Mac Tab only.
+    /// Files is a Mac Tab only, and on the Mac it opens Documents too.
     static var offered: [NewTab] {
         #if os(macOS)
-        allCases
+        [.session, .terminal, .files]
         #else
         [.session, .terminal, .document]
         #endif

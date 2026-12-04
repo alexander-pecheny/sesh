@@ -185,11 +185,159 @@ private struct TabContent: View {
             }
         case .terminal(let terminal):
             if let record = vault.records[terminal], let pane = record.body.pane {
-                PaneView(key: terminal, pane: pane, machine: TaskActions.machine(record.body.machine)) {
-                    library.close(.terminal(terminal), in: task, confirmed: true)
+                VStack(spacing: 0) {
+                    PaneView(key: terminal, pane: pane, machine: TaskActions.machine(record.body.machine)) {
+                        library.close(.terminal(terminal), in: task, confirmed: true)
+                    }
+                    if let owner = vault.records[task], TaskActions.machines(for: owner, in: vault).count > 1 {
+                        TerminalBar(vault: vault, task: owner, terminal: record)
+                    }
                 }
                 .id(terminal)
             }
+        }
+    }
+}
+
+/// Under an Agent session, as under a new Tab: what the Tab is and where, a menu each. Either
+/// change stops the Agent, so turning the Tab into another kind, or moving a busy Agent, asks first.
+private struct SessionBar: View {
+    enum Change: Hashable {
+        case kind(NewTab)
+        case machine(Machine)
+    }
+
+    @EnvironmentObject private var library: Library
+    @Environment(\.flavour) private var flavour
+    @ObservedObject var vault: Vault
+    let session: Record
+    @State private var asked: Change?
+    @State private var working = false
+    @State private var problem: String?
+
+    private var here: Machine { TaskActions.machine(session.body.machine) }
+    private var task: Record? { session.body.task.flatMap { vault.records[$0] } }
+    private var agent: String { session.body.agent.flatMap(Agent.init)?.title ?? "The Agent" }
+
+    var body: some View {
+        HStack(spacing: Metric.wide) {
+            Menu {
+                ForEach(NewTab.offered.filter { $0 != .session }) { kind in Button(kind.title) { asked = .kind(kind) } }
+            } label: { Label("Agent session", systemImage: "bubble.left.and.text.bubble.right") }
+            if let task, TaskActions.machines(for: task, in: vault).count > 1 {
+                Menu {
+                    ForEach(TaskActions.machines(for: task, in: vault)) { machine in
+                        Button(machine.title) { ask(.machine(machine)) }.disabled(machine == here)
+                    }
+                } label: { Label(here.title, systemImage: "desktopcomputer") }
+                .help(session.body.path ?? "")
+            }
+            if working { ProgressView().controlSize(.small) }
+            Spacer()
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(working)
+        .font(.ui(Metric.note))
+        .padding(.horizontal, Metric.pad)
+        .padding(.bottom, Metric.gap)
+        .background(flavour(.mantle))
+        .confirmationDialog(question, isPresented: Binding(get: { asked != nil }, set: { if !$0 { asked = nil } })) {
+            Button(asked.map { if case .kind = $0 { "Close and Open" } else { "Move" } } ?? "", role: .destructive) {
+                if let asked { run(asked) }
+            }
+        } message: { Text(warning) }
+        .alert("Sesh could not do it", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(problem ?? "") }
+    }
+
+    private var question: String {
+        switch asked {
+        case .kind(let kind): "Close this Agent session and open \(kind.title) in its place?"
+        case .machine(let machine): "Move this Agent session to \(machine.title)?"
+        case nil: ""
+        }
+    }
+
+    private var warning: String {
+        switch asked {
+        case .machine(let machine): "\(agent) is working. It stops, and starts again on \(machine.title) from its Transcript."
+        default: "\(agent) stops. Its Conversation stays in the Task, to reopen and resume later."
+        }
+    }
+
+    /// An idle Agent moves at once.
+    private func ask(_ change: Change) {
+        if let mark = library.mark(of: session), mark >= .background { asked = change } else { run(change) }
+    }
+
+    private func run(_ change: Change) {
+        guard let task else { return }
+        working = true
+        Task {
+            if library.holdsPane(session) { await library.end(session) }
+            switch change {
+            case .kind(let kind): problem = await library.replace(.session(session.id), with: kind, in: task, on: session.body.machine)
+            case .machine(let machine): await library.resume(vault.records[session.id] ?? session, as: .on(machine))
+            }
+            working = false
+        }
+    }
+}
+
+/// The machine a Terminal runs on, a menu that moves it to another, ending its shell.
+private struct TerminalBar: View {
+    @EnvironmentObject private var library: Library
+    @Environment(\.flavour) private var flavour
+    @ObservedObject var vault: Vault
+    let task: Record
+    let terminal: Record
+    @State private var asked: Machine?
+    @State private var moving = false
+    @State private var problem: String?
+
+    private var here: Machine { TaskActions.machine(terminal.body.machine) }
+
+    var body: some View {
+        HStack(spacing: Metric.gap) {
+            Menu {
+                ForEach(TaskActions.machines(for: task, in: vault)) { machine in
+                    Button(machine.title) { ask(machine) }.disabled(machine == here)
+                }
+            } label: { Label(here.title, systemImage: "desktopcomputer") }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(moving)
+            .help(terminal.body.path ?? "")
+            if moving { ProgressView().controlSize(.small) }
+            Spacer()
+        }
+        .font(.ui(Metric.note))
+        .padding(.horizontal, Metric.pad)
+        .padding(.vertical, Metric.gap)
+        .background(flavour(.mantle))
+        .confirmationDialog("Move this Terminal to \(asked?.title ?? "")?", isPresented: Binding(get: { asked != nil }, set: { if !$0 { asked = nil } })) {
+            Button("Move", role: .destructive) { if let asked { move(to: asked) } }
+        } message: { Text("The program running in this Terminal stops with its shell.") }
+        .alert("Sesh could not move it", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(problem ?? "") }
+    }
+
+    /// A shell with nothing running in it moves at once; otherwise the user says so first.
+    private func ask(_ machine: Machine) {
+        guard let pane = terminal.body.pane else { return move(to: machine) }
+        Task {
+            if await Mux.bare(pane, on: here) { move(to: machine) } else { asked = machine }
+        }
+    }
+
+    private func move(to machine: Machine) {
+        moving = true
+        Task {
+            problem = await library.moveTerminal(terminal.id, to: machine, in: task)
+            moving = false
         }
     }
 }
@@ -230,24 +378,27 @@ private struct SessionTab: View {
 
     var body: some View {
         // The Conversation stays laid out under the terminal, so coming back costs no layout.
-        ZStack {
-            if let conversation, let session = vault.records[id] {
-                let resumable = conversation.pane == nil && library.resumable(session)
-                ConversationView(conversation: conversation, title: session.body.title ?? "Agent session", fresh: false, hidden: terminal,
-                                 resume: resumable ? { await library.resume(session, as: $0) } : nil,
-                                 resuming: library.isResuming(session),
-                                 elsewhere: library.machines.filter { $0.alias != session.body.machine })
-                    .id(ObjectIdentifier(conversation))
-                    .opacity(terminal ? 0 : 1)
-                    .allowsHitTesting(!terminal)
-            } else {
-                ProgressView()
-            }
-            if terminal, let session = vault.records[id], let pane = session.body.pane {
-                PaneView(key: "session:" + id, pane: pane, machine: TaskActions.machine(session.body.machine)) {
-                    library.terminalFace.remove(id)
+        VStack(spacing: 0) {
+            ZStack {
+                if let conversation, let session = vault.records[id] {
+                    let resumable = conversation.pane == nil && library.resumable(session)
+                    ConversationView(conversation: conversation, title: session.body.title ?? "Agent session", fresh: false, hidden: terminal,
+                                     resume: resumable ? { await library.resume(session, as: $0) } : nil,
+                                     resuming: library.isResuming(session),
+                                     elsewhere: library.machines.filter { $0.alias != session.body.machine })
+                        .id(ObjectIdentifier(conversation))
+                        .opacity(terminal ? 0 : 1)
+                        .allowsHitTesting(!terminal)
+                } else {
+                    ProgressView()
+                }
+                if terminal, let session = vault.records[id], let pane = session.body.pane {
+                    PaneView(key: "session:" + id, pane: pane, machine: TaskActions.machine(session.body.machine)) {
+                        library.terminalFace.remove(id)
+                    }
                 }
             }
+            if let session = vault.records[id] { SessionBar(vault: vault, session: session) }
         }
         .frame(minWidth: 420, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
         .loadsConversation($conversation, of: id, in: vault, library: library)
