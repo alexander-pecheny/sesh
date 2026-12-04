@@ -29,7 +29,7 @@ const USAGE: &str = "usage: sesh-transcript --version | follow --protocol | foll
        | vault init DIR | vault pull|follow DIR [--since SEQ] | vault push DIR FILE [--batch ID]
        | vault size DIR SESSION FILE | vault append DIR SESSION FILE --offset N BYTES_FILE
        | vault copy DIR SESSION --from PATH | vault search DIR QUERY [--limit N] | vault export DIR FILE
-       | transcripts search QUERY [--limit N] | transcripts place FILE --agent AGENT [--config DIR] [--fork]
+       | transcripts search QUERY [--limit N] | transcripts place FILE --agent AGENT [--config DIR] [--cwd DIR] [--fork]
        | search WORDS... [--vault NAME] [--limit N] | agents
 follow, history and entry take --file PATH --agent AGENT in place of <pane>.";
 
@@ -520,7 +520,7 @@ fn vault(args: &[String]) -> Exit {
 fn transcripts(args: &[String]) -> Exit {
     let fork = args.iter().any(|arg| arg == "--fork");
     let args: Vec<String> = args.iter().filter(|arg| *arg != "--fork").cloned().collect();
-    let Some((plain, options)) = parse_args(&args, &["limit", "agent", "config"]) else {
+    let Some((plain, options)) = parse_args(&args, &["limit", "agent", "config", "cwd"]) else {
         return usage();
     };
     let Ok(limit) = options.get("limit").map(|value| value.parse::<usize>()).transpose() else {
@@ -536,8 +536,8 @@ fn transcripts(args: &[String]) -> Exit {
             print_lines(&index.search(query, limit)?)
         }
         (["place", file], Some(agent)) => {
-            let config = options.get("config").map(Path::new);
-            print_lines(&[place(agent, Path::new(file), &home, config, fork)?.line()])
+            let (config, cwd) = (options.get("config").map(Path::new), options.get("cwd").map(Path::new));
+            print_lines(&[place(agent, Path::new(file), &home, config, cwd, fork)?.line()])
         }
         _ => usage(),
     }

@@ -21,9 +21,9 @@ extension TaskActions {
     static func claudeConfig(of transcript: String) -> String? { Move.account(of: transcript) }
 
     /// Puts the Transcript at `path` on `source` where its Agent looks for it on `target`, in the
-    /// same folder there or the same place under its home. A fork takes a new session id.
+    /// same folder there or the same place under its home, unless `folder` names one. A fork takes a new session id.
     static func place(_ path: String, agent: Agent, from source: Machine, on target: Machine,
-                      fork: Bool, config: String?) async -> Result<Placed, Mux.Failure> {
+                      fork: Bool, config: String?, folder: String? = nil) async -> Result<Placed, Mux.Failure> {
         if let problem = await target.prepare() { return .failure(Mux.Failure(problem)) }
         var file = shellPath(path)
         var inbox: String?
@@ -40,6 +40,7 @@ extension TaskActions {
             (file, inbox) = (shellPath("~/" + staged), shellPath("~/" + folder))
         }
         let options = (agent == .claude ? config.map { " --config \(shellPath($0))" } ?? "" : "") + (fork ? " --fork" : "")
+            + (folder.map { " --cwd \(shellPath($0))" } ?? "")
         let placed = await target.run("\(Helper.path) transcripts place \(file) --agent \(agent.rawValue)\(options)")
         if let inbox { _ = await target.run("rm -rf \(inbox)") }
         guard placed.ok, let result = try? JSONDecoder().decode(Placed.self, from: Data(placed.out.utf8)) else {
