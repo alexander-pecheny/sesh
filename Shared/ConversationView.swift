@@ -150,6 +150,10 @@ struct ConversationView: View {
             var hasher = Hasher()
             hasher.combine(row.version)
             hasher.combine(conversation.opened.contains(row.id))
+            hasher.combine(conversation.opened.contains(row.runKey))
+            if case .tools(let entries) = row.content {
+                hasher.combine(entries.map { conversation.opened.contains(conversation.rowKey($0.id)) })
+            }
             hasher.combine(conversation.focus.map(row.contains))
             hasher.combine(today)
             hasher.combine(row.entries.contains { conversation.answered.contains($0.id) })
@@ -446,7 +450,7 @@ private extension SessionLog.Row {
     var text: String? {
         switch content {
         case .switched: nil
-        case .lookups(let entries): entries.map { $0.file ?? $0.command ?? $0.summary }.joined(separator: "\n")
+        case .tools(let entries): entries.filter { $0.kind == "tool" }.map { $0.file ?? $0.command ?? $0.summary }.joined(separator: "\n")
         case .entry(let entry):
             entry.kind == "tool" ? entry.command ?? entry.file ?? entry.summary : entry.text ?? entry.summary
         }
@@ -465,7 +469,7 @@ private struct RowView: View {
 
     var body: some View {
         switch row.content {
-        case .lookups(let entries): Lookups(entries: entries, open: conversation.isOpen(entries[0].id), openPath: conversation.openPath)
+        case .tools(let entries): ToolRun(entries: entries, conversation: conversation, open: conversation.isOpen(row.runKey))
         case .switched(let reason): SwitchDivider(reason: reason)
         case .entry(let entry):
             switch entry.kind {
@@ -615,7 +619,7 @@ struct Markdown: View {
     }
 }
 
-private struct Thinking: View {
+struct Thinking: View {
     @Environment(\.flavour) private var flavour
     let entry: SessionLog.Entry
     @Binding var open: Bool

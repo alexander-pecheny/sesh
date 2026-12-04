@@ -98,13 +98,13 @@ struct SessionLog {
         private enum CodingKeys: String, CodingKey { case id, ord, seq, final, gone, entry }
     }
 
-    /// What the list shows: one entry, a switch of Transcript, or a run of reads, searches and
-    /// fetches as one line.
+    /// What the list shows: one entry, a switch of Transcript, or a run of tool calls, and the
+    /// thoughts between them, as one line that opens.
     struct Row: Identifiable, Equatable {
         enum Content {
             case entry(Entry)
             case switched(reason: String)
-            case lookups([Entry])
+            case tools([Entry])
         }
 
         let id: String
@@ -115,10 +115,15 @@ struct SessionLog {
         var entries: [Entry] {
             switch content {
             case .entry(let entry): [entry]
-            case .lookups(let entries): entries
+            case .tools(let entries): entries
             case .switched: []
             }
         }
+
+        /// What keeps a run of tool calls open, apart from what keeps its first card open.
+        var runKey: String { "run:" + id }
+
+        static func lookup(_ entry: Entry) -> Bool { entry.kind == "tool" && ["read", "search", "fetch"].contains(entry.tool) }
 
         func contains(_ id: String) -> Bool { entries.contains { $0.id == id } }
 
@@ -406,20 +411,30 @@ struct SessionLog {
             shown.append(question)
         }
         rows = []
+        var run: [Row] = []
+        func flush() {
+            let tools = run.filter { $0.entries[0].kind == "tool" }.count
+            if tools > 1 || run.count == 1 && Row.lookup(run[0].entries[0]) {
+                rows.append(Row(id: run[0].id, content: .tools(run.flatMap(\.entries)), version: run.map(\.version).reduce(0) { Self.mix($0, $1) }))
+            } else {
+                rows += run
+            }
+            run = []
+        }
         for item in shown {
             let entry = item.entry
             let version = Self.mix(item.version, answers[entry.id]?.version)
             if entry.kind == "switch" {
+                flush()
                 rows.append(Row(id: item.id, content: .switched(reason: entry.summary), version: version))
-            } else if entry.kind != "tool" || !["read", "search", "fetch"].contains(entry.tool) {
-                rows.append(Row(id: item.id, content: .entry(entry), version: version))
-            } else if case .lookups(let run)? = rows.last?.content {
-                rows[rows.count - 1].content = .lookups(run + [entry])
-                rows[rows.count - 1].version = Self.mix(rows[rows.count - 1].version, version)
+            } else if entry.kind == "thinking" || entry.kind == "tool" && entry.tool != "task" {
+                run.append(Row(id: item.id, content: .entry(entry), version: version))
             } else {
-                rows.append(Row(id: item.id, content: .lookups([entry]), version: version))
+                flush()
+                rows.append(Row(id: item.id, content: .entry(entry), version: version))
             }
         }
+        flush()
     }
 
     private static func mix(_ one: Int, _ other: Int?) -> Int {

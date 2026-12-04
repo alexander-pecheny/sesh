@@ -89,7 +89,7 @@ extension Notification.Name {
 
 #if DEBUG
 /// `-markdown FILE` shows the file as an Agent's reply in a Conversation, `-width` points wide,
-/// so a reply's drawing can be checked with `-snapshot` and no Host.
+/// so a reply's drawing can be checked with `-snapshot` and no Host; a `.jsonl` FILE holds the entries themselves.
 private struct MarkdownWindow: View {
     @StateObject private var conversation = Conversation(pane: "markdown", agent: nil, runner: nil)
     let file: String
@@ -100,6 +100,10 @@ private struct MarkdownWindow: View {
             .frame(width: width > 0 ? width : 900, height: 1000)
             .task {
                 let text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
+                if file.hasSuffix(".jsonl") {
+                    text.split(separator: "\n").forEach { conversation.receive(String($0)) }
+                    return conversation.receive(#"{"t": "cursor", "cursor": "0"}"#)
+                }
                 let entry: [String: Any] = ["t": "entry", "id": "md", "kind": "text", "summary": "", "at": "2026-10-09T12:00:00Z", "text": text]
                 guard let data = try? JSONSerialization.data(withJSONObject: entry) else { return }
                 conversation.receive(String(decoding: data, as: UTF8.self))

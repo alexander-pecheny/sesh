@@ -230,3 +230,73 @@ struct Lookups: View {
         }
     }
 }
+
+/// Successive tool calls as one line, as Claude Code shows them, that opens into their cards.
+struct ToolRun: View {
+    @Environment(\.flavour) private var flavour
+    let entries: [SessionLog.Entry]
+    let conversation: Conversation
+    @Binding var open: Bool
+
+    private var tools: [SessionLog.Entry] { entries.filter { $0.kind == "tool" } }
+    private var failed: Bool { tools.contains { conversation.results[$0.id]?.error == true } }
+    /// The call still running, which a closed run names so the work shows.
+    private var running: SessionLog.Entry? { tools.last.flatMap { conversation.results[$0.id] == nil ? $0 : nil } }
+
+    private var line: String {
+        let count = { (names: [String]) in tools.filter { names.contains($0.tool ?? "") }.count }
+        let known = ["read", "search", "fetch", "bash", "edit", "write"]
+        let parts = [
+            (count(["read"]), "read a file", "read %d files"),
+            (count(["search"]), "searched once", "searched %d times"),
+            (count(["fetch"]), "fetched a page", "fetched %d pages"),
+            (count(["bash"]), "ran a command", "ran %d commands"),
+            (count(["edit"]), "edited a file", "made %d edits"),
+            (count(["write"]), "wrote a file", "wrote %d files"),
+            (tools.filter { !known.contains($0.tool ?? "") }.count, "used another tool", "used %d other tools"),
+        ]
+        .filter { $0.0 > 0 }
+        .map { String(format: $0.0 == 1 ? $0.1 : $0.2, $0.0) }
+        let joined = parts.joined(separator: ", ")
+        return joined.prefix(1).uppercased() + joined.dropFirst()
+    }
+
+    var body: some View {
+        if entries.allSatisfy(SessionLog.Row.lookup) {
+            Lookups(entries: entries, open: $open, openPath: conversation.openPath)
+        } else if open {
+            VStack(alignment: .leading, spacing: Metric.gap) {
+                Button { open = false } label: {
+                    HStack(spacing: Metric.gap) {
+                        Image.lucide("chevron-down", size: Metric.caption)
+                        Text(line)
+                    }
+                    .font(.ui(Metric.note))
+                    .foregroundStyle(flavour(.overlay1))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Fold these \(tools.count) tool calls into one line")
+                ForEach(entries) { entry in
+                    if entry.kind == "thinking" {
+                        Thinking(entry: entry, open: conversation.isOpen(entry.id))
+                    } else if SessionLog.Row.lookup(entry) {
+                        Lookups(entries: [entry], open: conversation.isOpen(entry.id), openPath: conversation.openPath)
+                    } else {
+                        ToolCard(entry: entry, result: conversation.results[entry.id], conversation: conversation)
+                    }
+                }
+            }
+        } else {
+            Card(icon: "layers", tint: failed ? .red : .overlay1, open: $open) {
+                VStack(alignment: .leading, spacing: Metric.tiny) {
+                    Text(line).font(.ui(Metric.label)).foregroundStyle(flavour(.text))
+                    if let running {
+                        Text(running.command ?? running.file ?? running.summary)
+                            .font(.system(size: Metric.caption, design: .monospaced)).foregroundStyle(flavour(.subtext0)).lineLimit(1)
+                    }
+                }
+            } detail: { EmptyView() }
+        }
+    }
+}
