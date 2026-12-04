@@ -12,11 +12,12 @@ struct Sidebar: View {
     /// The order of the Tasks, kept while the pointer is over them.
     @State private var order: [String: Int] = [:]
     @State private var leaving: Task<Void, Never>?
+    /// The Tasks picked to close together, while the sidebar is in Select mode.
+    @State private var picked: Set<String>?
 
     struct Closing: Identifiable {
-        let vault: Vault
-        let task: Record
-        var id: String { task.id }
+        let id = UUID()
+        let items: [CloseTaskSheet.Item]
     }
 
     /// What the name sheet is for.
@@ -37,7 +38,7 @@ struct Sidebar: View {
     }
 
     var body: some View {
-        List(selection: $library.selection) {
+        List(selection: selection) {
             ForEach(library.vaults) { vault in
                 VaultSection(vault: vault, naming: $naming, configuring: $configuring, moving: $moving)
             }
@@ -45,6 +46,8 @@ struct Sidebar: View {
         }
         .listStyle(.sidebar)
         .environment(\.taskOrder, order)
+        .environment(\.picked, picked)
+        .onExitCommand { picked = nil }
         .onHover { inside in
             leaving?.cancel()
             if inside {
@@ -63,10 +66,20 @@ struct Sidebar: View {
         #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
-                Button { adding = true } label: { Label("Add Vault", systemImage: "plus") }
-                    .buttonStyle(.borderless)
-                Spacer()
+                if let picked {
+                    Text(picked.isEmpty ? "Pick Tasks to close" : "\(picked.count) picked").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { self.picked = nil }
+                    Button("Close…", action: closePicked).disabled(picked.isEmpty)
+                } else {
+                    Button { adding = true } label: { Label("Add Vault", systemImage: "plus") }
+                    Spacer()
+                    Button { fold(false) } label: { Image(systemName: "rectangle.compress.vertical") }.help("Collapse All")
+                    Button { fold(true) } label: { Image(systemName: "rectangle.expand.vertical") }.help("Expand All")
+                    Button { picked = [] } label: { Image(systemName: "checklist") }.help("Select Tasks to Close")
+                }
             }
+            .buttonStyle(.borderless)
             .padding(Metric.gap)
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
@@ -75,14 +88,15 @@ struct Sidebar: View {
         .sheet(item: $naming) { naming in
             NameSheet(naming: naming)
         }
-        .sheet(item: $closing) { CloseTaskSheet(vault: $0.vault, task: $0.task) }
+        .sheet(item: $closing, onDismiss: keepOpenPicks) { CloseTaskSheet($0.items) }
         .sheet(item: $configuring) { VaultSettingsSheet(vault: $0) }
         .sheet(item: $moving) { MoveVaultSheet(vault: $0) }
-        .environment(\.closeTask) { closing = Closing(vault: $0, task: $1) }
+        .environment(\.closeTask) { closing = Closing(items: [.init(vault: $0, task: $1)]) }
         .onDeleteCommand {
+            if picked != nil { return closePicked() }
             guard let id = library.selection, let vault = library.vault(of: id), let task = vault.records[id],
                   task.kind == .task, task.body.archived != true, !task.scratchpad else { return }
-            closing = Closing(vault: vault, task: task)
+            closing = Closing(items: [.init(vault: vault, task: task)])
         }
         .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in
             // Beside the chosen Task, in its folder, or at the top of the first Vault.
@@ -90,6 +104,47 @@ struct Sidebar: View {
             guard let vault = chosen?.0 ?? library.vaults.first else { return adding = true }
             let record = chosen?.1
             naming = .init(goal: .task, vault: vault, parent: record?.kind == .folder ? record?.id : record?.body.parent)
+        }
+    }
+
+    /// The open Task, or in Select mode a click that picks a Task or puts it back.
+    private var selection: Binding<String?> {
+        Binding {
+            picked == nil ? library.selection : nil
+        } set: { id in
+            guard var set = picked else { return library.selection = id }
+            guard let id, pickable(id) else { return }
+            set.formSymmetricDifference([id])
+            picked = set
+        }
+    }
+
+    private func pickable(_ id: String) -> Bool {
+        guard let task = library.vault(of: id)?.records[id] else { return false }
+        return task.kind == .task && task.body.archived != true && !task.scratchpad
+    }
+
+    private func closePicked() {
+        let items = (picked ?? []).compactMap { id in
+            library.vault(of: id).flatMap { vault in vault.records[id].map { CloseTaskSheet.Item(vault: vault, task: $0) } }
+        }
+        if !items.isEmpty { closing = Closing(items: items) }
+    }
+
+    /// Leaves Select mode once every picked Task is closed.
+    private func keepOpenPicks() {
+        guard let set = picked else { return }
+        let open = set.filter(pickable)
+        picked = open.isEmpty ? nil : open
+    }
+
+    /// Folds or unfolds every Vault and folder.
+    private func fold(_ open: Bool) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            for vault in library.vaults {
+                UserDefaults.standard.set(open, forKey: "open." + vault.name)
+                for folder in vault.all(.folder) { UserDefaults.standard.set(open, forKey: "open." + folder.id) }
+            }
         }
     }
 }
@@ -224,9 +279,14 @@ private struct TaskRow: View {
     let task: Record
     @Binding var naming: Sidebar.Naming?
     @Environment(\.closeTask) private var closeTask
+    @Environment(\.picked) private var picked
 
     var body: some View {
         HStack(spacing: Metric.gap) {
+            if let picked, !task.scratchpad, task.body.archived != true {
+                Image(systemName: picked.contains(task.id) ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(picked.contains(task.id) ? Color.accentColor : .secondary)
+            }
             if task.scratchpad { Image(systemName: "square.and.pencil").foregroundStyle(.secondary) }
             Text(task.body.title ?? "Untitled").lineLimit(2)
             Spacer(minLength: 0)
@@ -423,4 +483,6 @@ extension EnvironmentValues {
     /// Asks the sidebar to confirm closing a Task. The sheet hangs off the sidebar, not the row,
     /// because closing moves the row to the Archive while the sheet is still going away.
     @Entry var closeTask: (Vault, Record) -> Void = { _, _ in }
+    /// The Tasks picked in the sidebar's Select mode, nil outside it.
+    @Entry var picked: Set<String>? = nil
 }
