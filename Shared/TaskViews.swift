@@ -13,6 +13,9 @@ struct NewTabButton<Label: View>: View {
     var body: some View {
         Button { shown = .init() } label: { label(opening) }
             .disabled(opening)
+            #if os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: .newTab)) { if $0.object as? String == task.id, shown == nil { shown = .init() } }
+            #endif
             .sheet(item: $shown) { shown in
                 NewTabSheet(vault: vault, task: task, shown: shown, failed: { self.shown = $0 }, terminal: openTerminal)
             }

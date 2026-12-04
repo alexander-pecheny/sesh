@@ -29,6 +29,7 @@ struct SeshMacApp: App {
             // One window: its sidebar and Tabs would only mirror a second's.
             CommandGroup(replacing: .newItem) {
                 Button("New Task…") { NotificationCenter.default.post(name: .newTask, object: nil) }.keyboardShortcut("n")
+                Button("New Tab") { NotificationCenter.default.post(name: .newTab, object: library.selection) }.keyboardShortcut("t")
             }
             // Command-W closes a Tab, as in a browser, never the window.
             CommandGroup(replacing: .saveItem) {
@@ -82,6 +83,8 @@ struct SeshMacApp: App {
 extension Notification.Name {
     static let newTask = Notification.Name("newTask")
     static let searchAll = Notification.Name("searchAll")
+    /// Asks the Task it names to open a new Tab.
+    static let newTab = Notification.Name("newTab")
 }
 
 #if DEBUG

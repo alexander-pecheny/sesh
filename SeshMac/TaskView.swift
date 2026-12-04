@@ -32,7 +32,12 @@ struct TaskView: View {
                     .buttonStyle(.borderless)
                     .fixedSize()
                     .padding(.horizontal, Metric.gap)
-                    .help("New Tab")
+                    .help("New Tab (⌘T)")
+                    // A menu item takes one shortcut, so the browsers' Control-Tab pair lives here.
+                    .background {
+                        Button("") { library.cycle(by: 1) }.keyboardShortcut(.tab, modifiers: .control).hidden()
+                        Button("") { library.cycle(by: -1) }.keyboardShortcut(.tab, modifiers: [.control, .shift]).hidden()
+                    }
                 }
                 Spacer()
                 if case .session(let session) = current, let record = vault.records[session], library.showsPane(record) {
