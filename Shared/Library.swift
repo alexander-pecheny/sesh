@@ -100,6 +100,7 @@ final class Library: ObservableObject {
             for (id, conversation) in conversations where conversation.links != links && vault.records[id] != nil {
                 conversation.links = links
             }
+            sweep(vault)
             for task in vault.all(.task).map(\.id) {
                 let local = tabs[task] ?? []
                 guard let shared = Strip.tabs(of: task, in: vault) else {
@@ -184,8 +185,8 @@ final class Library: ObservableObject {
         vaults.forEach { $0.start(); follow($0) }
         watchUnfiled()
         if let kept = UserDefaults.standard.data(forKey: "tabs").flatMap({ try? JSONDecoder().decode(Kept.self, from: $0) }) {
-            (selection, tabs, current) = (kept.selection, kept.tabs.mapValues { $0.filter { !$0.preview } },
-                                          kept.current.filter { !$0.value.preview })
+            (selection, tabs, current) = (kept.selection, kept.tabs.mapValues { $0.filter(\.kept) },
+                                          kept.current.filter(\.value.kept))
         }
     }
 
@@ -792,10 +793,47 @@ final class Library: ObservableObject {
         case .terminal(let id): closeTerminal(id)
         case .document(let id): documents[id] = nil
         case .preview(let files): previews[files] = nil
+        case .new(let id): newTabs.removeValue(forKey: id)?.close()
         default: break
         }
         remove(tab, from: task)
     }
+
+    /// The new Tabs open on this device, by id.
+    @Published private(set) var newTabs: [String: NewAgentTab] = [:]
+
+    /// Opens a new Tab at once, its Agent warming up behind it while the user writes.
+    func openNew(in task: String) {
+        guard let vault = vault(of: task), let record = vault.records[task] else { return }
+        let tab = NewAgentTab(task: record, in: vault, library: self)
+        newTabs[tab.id] = tab
+        open(.new(tab.id), in: task)
+        tab.warm()
+    }
+
+    /// Puts `tab` where `old` was on the strip, as what it became.
+    func turn(_ old: TabItem, into tab: TabItem, in task: String) {
+        if case .new(let id) = old { newTabs[id] = nil }
+        tabs[task]?.removeAll { $0 == tab }
+        if let index = tabs[task]?.firstIndex(of: old) { tabs[task]?[index] = tab } else { tabs[task, default: []].append(tab) }
+        current[task] = tab
+        selection = task
+    }
+
+    /// Takes back the unsent Agent sessions this device warmed and no new Tab holds any more,
+    /// as when the app quit with one open.
+    private func sweep(_ vault: Vault) {
+        let held = Set(newTabs.values.compactMap(\.warming))
+        for session in vault.all(.session) where session.body.unsent?.device == Device.id && !held.contains(session.id) {
+            guard sweeping.insert(session.id).inserted else { continue }
+            Task {
+                await TaskActions.discard(session, in: vault)
+                sweeping.remove(session.id)
+            }
+        }
+    }
+
+    private var sweeping: Set<String> = []
 
     private func loss(closing tab: TabItem) -> String? {
         switch tab {

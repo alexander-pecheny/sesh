@@ -48,6 +48,19 @@ struct Record: Codable, Identifiable, Equatable {
         var bypass: Bool?
         /// A Files Tab's two Sides, left first.
         var sides: [FileSide]?
+        /// An Agent session warming up in a new Tab before its first message, which no list shows.
+        var unsent: Unsent?
+    }
+
+    /// Who warmed an unsent Agent session, and what taking it back must remove.
+    struct Unsent: Codable, Equatable {
+        var device: String
+        /// Whether its start made the Task's Worktree.
+        var worktree: Bool
+        /// Whether that Worktree's branch was made with it.
+        var branch: Bool
+        /// The Workspaces sesh-mux opened on the repository itself to make that Worktree.
+        var opened: [String]?
     }
 
     let id: String

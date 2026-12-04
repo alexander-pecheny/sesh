@@ -61,6 +61,8 @@ struct SeshMacApp: App {
             DocumentWindow(file: file).environmentObject(library)
         } else if let folder = UserDefaults.standard.string(forKey: "files") {
             FilesWindow(left: folder, right: UserDefaults.standard.string(forKey: "filesRight")).environmentObject(library)
+        } else if let repo = UserDefaults.standard.string(forKey: "newtab") {
+            NewTabWindow(repo: repo).environmentObject(library)
         } else if let folder = UserDefaults.standard.string(forKey: "picker") {
             FolderPicker(machine: .mac, start: folder, home: NSHomeDirectory()) { _ in }
         } else if let typed = UserDefaults.standard.string(forKey: "startsheet") {
@@ -164,6 +166,35 @@ private struct FilesWindow: View {
         FilesView(model: FilesModel.of(record.id, in: vault), task: task.id)
             .frame(width: 1100, height: 700)
             .background { if let link = asking.link { Questions(link: link) } }
+    }
+}
+
+/// `-newtab REPO` warms an Agent in a new Tab working in REPO, in a Vault kept apart, and with
+/// `-newtabClose SECONDS` closes the Tab that long after, to check what taking it back leaves;
+/// `-newtabSwitch REPO` moves it to REPO first, twelve seconds in.
+private struct NewTabWindow: View {
+    @EnvironmentObject private var library: Library
+    let repo: String
+    @State private var tab: NewAgentTab?
+
+    var body: some View {
+        Group { if let tab { NewAgentTabView(tab: tab) } else { Color.clear } }
+            .frame(width: 900, height: 600)
+            .task {
+                let vault = Vault(.init(name: "newtab-check", alias: nil))
+                let task = vault.all(.task).first { !$0.scratchpad } ?? vault.create(.task, .init(title: "Check new tab", branch: "check/new-tab"))
+                let made = NewAgentTab(task: task, in: vault, library: library)
+                made.repo = repo
+                tab = made
+                if let other = UserDefaults.standard.string(forKey: "newtabSwitch") {
+                    try? await Task.sleep(for: .seconds(12))
+                    made.repo = other
+                }
+                let wait = UserDefaults.standard.double(forKey: "newtabClose")
+                guard wait > 0 else { return }
+                try? await Task.sleep(for: .seconds(wait))
+                made.close()
+            }
     }
 }
 

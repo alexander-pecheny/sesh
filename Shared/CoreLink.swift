@@ -514,6 +514,9 @@ private final class TerminalBridge {
 /// This device as the core tags the mosh-servers it starts, so a later run of the app stops
 /// those an earlier one left behind.
 enum Device {
+    /// This device, as `name` keeps it.
+    static var id: String { UserDefaults.standard.string(forKey: "device") ?? "" }
+
     static func name() {
         let key = "device"
         let id = UserDefaults.standard.string(forKey: key) ?? UUID().uuidString
