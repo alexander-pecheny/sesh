@@ -6,7 +6,7 @@ struct NewAgentTabView: View {
     @EnvironmentObject private var library: Library
     @Environment(\.flavour) private var flavour
     @ObservedObject var tab: NewAgentTab
-    @FocusState private var focused: Bool
+    @StateObject private var field = PlainField()
     @State private var picking = false
     @State private var problem: String?
 
@@ -26,7 +26,7 @@ struct NewAgentTabView: View {
             .background(flavour(.mantle), ignoresSafeAreaEdges: .vertical)
         }
         .background(flavour(.base), ignoresSafeAreaEdges: .vertical)
-        .onAppear { focused = true }
+        .onAppear(perform: appeared)
         .sheet(isPresented: $picking) {
             FolderPicker(machine: TaskActions.machine(tab.machine), start: tab.repo ?? tab.recents.first ?? "~", home: nil) { tab.repo = $0 }
         }
@@ -61,14 +61,26 @@ struct NewAgentTabView: View {
         .padding(Metric.wide)
     }
 
+    /// A pasted image goes to the machine the Agent starts on, and its path into the message.
+    private func appeared() {
+        DispatchQueue.main.async { field.focus() }
+        field.catchesTyping = true
+        field.pasteImage = { [tab] data, ext, progress in
+            let path = await TaskActions.machine(tab.machine).upload(data, ext: ext, progress: progress)
+            if path == nil, !Task.isCancelled { problem = "Sesh could not upload the pasted image." }
+            return path
+        }
+    }
+
     private var box: some View {
         HStack(alignment: .bottom, spacing: Metric.gap) {
-            TextField("Message \(agent)", text: $tab.text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.ui(Metric.title))
-                .lineLimit(1...12)
-                .focused($focused)
-                .onSubmit { tab.send() }
+            PastedRing(uploads: field.pasted)
+            PlainText(field: field, text: $tab.text, font: .systemFont(ofSize: Metric.title), lines: 12) { tab.send() }
+                .overlay(alignment: .leading) {
+                    if tab.text.isEmpty {
+                        Text("Message \(agent)").font(.ui(Metric.title)).foregroundStyle(flavour(.overlay0)).allowsHitTesting(false)
+                    }
+                }
                 .disabled(tab.sending != nil)
                 .padding(.horizontal, Metric.pad)
                 .padding(.vertical, Metric.gap)
