@@ -146,26 +146,33 @@ struct NewAgentTabView: View {
 
     /// Turns the Tab into another kind, in its place, taking the warm Agent back.
     private func become(_ kind: NewTab) {
-        let (task, old, vault) = (tab.task, TabItem.new(tab.id), tab.vault)
+        guard let record = tab.record else { return }
+        let (old, machine) = (TabItem.new(tab.id), tab.machine)
         tab.close()
-        switch kind {
-        case .session: break
-        case .terminal:
-            guard let record = tab.record else { return }
-            Task {
-                if let failed = await library.openTerminal(in: record, on: TaskActions.machine(tab.machine)) {
-                    problem = failed
-                    return tab.warm()
-                }
-                if let made = library.current[task] { library.turn(old, into: made, in: task) }
-            }
-        case .document:
-            let document = vault.create(.document, .init(title: "Untitled", text: "", task: task, edited: 0))
-            library.turn(old, into: .document(document.id), in: task)
-        case .files:
-            library.openFiles(nil, on: tab.machine, in: task)
-            if let made = library.current[task] { library.turn(old, into: made, in: task) }
+        Task {
+            guard let failed = await library.replace(old, with: kind, in: record, on: machine) else { return }
+            problem = failed
+            tab.warm()
         }
+    }
+}
+
+extension Library {
+    /// Opens a Tab of `kind` for `task` on `machine` in the place of `old`; nil, or why it could not.
+    func replace(_ old: TabItem, with kind: NewTab, in task: Record, on machine: String?) async -> String? {
+        switch kind {
+        case .session: return nil
+        case .terminal:
+            if let failed = await openTerminal(in: task, on: TaskActions.machine(machine)) { return failed }
+        case .document:
+            guard let vault = vault(of: task.id) else { return nil }
+            let document = vault.create(.document, .init(title: "Untitled", text: "", task: task.id, edited: 0))
+            open(.document(document.id), in: task.id)
+        case .files:
+            openFiles(nil, on: machine, in: task.id)
+        }
+        if let made = current[task.id], made != old { turn(old, into: made, in: task.id) }
+        return nil
     }
 }
 
