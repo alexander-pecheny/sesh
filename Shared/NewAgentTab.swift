@@ -32,6 +32,7 @@ final class NewAgentTab: ObservableObject, Identifiable {
     @Published var parallel = false { didSet { if parallel != oldValue { warm() } } }
     @Published var bypass: Bool? { didSet { if bypass != oldValue { warm() } } }
     @Published var remote: Bool? { didSet { if remote != oldValue { warm() } } }
+    @Published var code: Bool? { didSet { if code != oldValue { warm() } } }
     @Published private(set) var state = State.starting
     @Published var text = ""
     /// The message sent before the Agent was ready, which goes as soon as it is.
@@ -132,7 +133,7 @@ final class NewAgentTab: ObservableObject, Identifiable {
                                           workspaces: await Mux.workspaces(on: runner))
         var made: Record?
         let result = await TaskActions.startSession(agent, for: task, on: runner, repo: repo, branch: branch, remote: remote,
-                                                    bypass: bypass, in: vault) { [vault, self] session in
+                                                    bypass: bypass, code: code, in: vault) { [vault, self] session in
             var record = session
             let path = session.body.path ?? ""
             let worktree = before.map { !$0.worktrees.contains(path) && path != repo } ?? false

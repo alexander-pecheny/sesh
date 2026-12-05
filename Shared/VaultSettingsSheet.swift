@@ -8,6 +8,7 @@ struct VaultSettingsSheet: View {
     @State private var links: [LinkRule] = []
     @State private var remote = true
     @State private var bypass = true
+    @State private var code = false
 
     private var kept: [LinkRule] { links.filter { !$0.pattern.isEmpty && !$0.url.isEmpty } }
     private var valid: Bool { kept.allSatisfy { (try? Regex($0.pattern)) != nil } }
@@ -33,6 +34,11 @@ struct VaultSettingsSheet: View {
             Toggle("Claude remote control", isOn: $remote)
         } footer: {
             Text("New Claude sessions can be reached from the Claude app. Each new session can still choose otherwise.")
+        }
+        Section {
+            Toggle("Claude Code Mode", isOn: $code)
+        } footer: {
+            Text("New Claude sessions start in Code Mode, where Claude writes JavaScript that runs several tools at once. It turns remote control off. Each new session can still choose otherwise, but a running one cannot switch.")
         }
         Section {
             Toggle("Skip permissions", isOn: $bypass)
@@ -71,6 +77,7 @@ struct VaultSettingsSheet: View {
         links = vault.settings.body.links ?? []
         remote = vault.settings.body.remote ?? true
         bypass = vault.settings.body.bypass ?? true
+        code = vault.settings.body.code ?? false
     }
 
     private func save() {
@@ -78,6 +85,7 @@ struct VaultSettingsSheet: View {
         settings.body.links = kept
         settings.body.remote = remote
         settings.body.bypass = bypass
+        settings.body.code = code
         vault.write(settings)
         dismiss()
     }
