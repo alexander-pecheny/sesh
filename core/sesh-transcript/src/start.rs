@@ -13,14 +13,16 @@ use crate::screen::Login;
 use crate::Agent;
 
 /// Menus an Agent may open before its first prompt, and the keys that get past them. The user
-/// picked the folder and pressed Start, which answers the trust question; a new Claude keeps its
-/// default theme, updates are skipped and new hooks left for the user to trust.
-const MENUS: [(&str, &[&str]); 5] = [
+/// picked the folder and pressed Start, which answers the trust question, and chose Code Mode, which
+/// answers Claude's question about it; a new Claude keeps its default theme, updates are skipped
+/// and new hooks left for the user to trust.
+const MENUS: [(&str, &[&str]); 6] = [
     ("Choose the text style that looks best", &["enter"]),
     ("Yes, I trust this folder", &["down", "enter"]),
     ("Do you trust the contents of this directory", &["enter"]),
     ("Skip until next version", &["down", "enter"]),
     ("Continue without trusting", &["down", "down", "enter"]),
+    ("Yes, turn on Code Mode", &["down", "enter"]),
 ];
 const POLL: Duration = Duration::from_millis(100);
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -47,6 +49,9 @@ pub fn start(source: &mut dyn Source, pane: &str, request: &Value) -> Result<()>
         install_hooks(&config);
         if config != default {
             env.insert("CLAUDE_CONFIG_DIR".into(), config.to_string_lossy().into_owned().into());
+        }
+        if request["code"] == true {
+            env.insert("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE".into(), "1".into());
         }
     }
     let started = launch(source, pane, name, agent, request["args"].clone(), env, TIMEOUT);
@@ -204,6 +209,14 @@ mod tests {
     fn the_trust_menu_is_answered_and_the_agent_waited_for_until_it_takes_a_prompt() {
         let mut source = Starting::new(&["Yes, I trust this folder\nNo, exit"], &[claude("working", false, true), claude("idle", true, false)]);
         assert_eq!(started(&mut source), Ok(()));
+        assert_eq!(source.inputs, [Input::Keys(vec!["down".into(), "enter".into()])]);
+    }
+
+    #[test]
+    fn code_mode_reaches_claude_in_its_environment_and_its_question_is_answered_yes() {
+        let mut source = Starting::new(&["  1. No, start without it\n  2. Yes, turn on Code Mode"], &[claude("idle", true, false)]);
+        start(&mut source, "w1:p1", &json!({"name": "fix-claude", "agent": "claude", "code": true})).unwrap();
+        assert_eq!(source.starts[0]["env"], json!({"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"}));
         assert_eq!(source.inputs, [Input::Keys(vec!["down".into(), "enter".into()])]);
     }
 

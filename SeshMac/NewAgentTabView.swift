@@ -150,7 +150,10 @@ struct NewAgentTabView: View {
                 Toggle("Skip Permissions", isOn: Binding { tab.bypass ?? tab.vault.settings.body.bypass ?? true } set: { tab.bypass = $0 })
             }
             if tab.agent == .claude {
-                Toggle("Remote Control", isOn: Binding { tab.remote ?? tab.vault.settings.body.remote ?? true } set: { tab.remote = $0 })
+                let code = tab.code ?? tab.vault.settings.body.code ?? false
+                Toggle("Code Mode", isOn: Binding { code } set: { tab.code = $0 })
+                Toggle("Remote Control", isOn: Binding { !code && (tab.remote ?? tab.vault.settings.body.remote ?? true) } set: { tab.remote = $0 })
+                    .disabled(code)
             }
         } label: { Image(systemName: "ellipsis.circle") }
         .help("More choices")

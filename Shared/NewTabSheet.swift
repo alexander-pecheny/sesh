@@ -17,7 +17,7 @@ struct NewTabSheet: View {
         var agent: Agent
         var alias: String?
         var choice, typed, config: String
-        var remote, bypass, parallel: Bool
+        var remote, bypass, code, parallel: Bool
         var newBranch: String
     }
 
@@ -36,6 +36,7 @@ struct NewTabSheet: View {
     @State private var config = ""
     @State private var remote = true
     @State private var bypass = true
+    @State private var code = false
     @State private var parallel = false
     @State private var newBranch = ""
     /// What the new Worktree branches from, as the repository's branches say.
@@ -124,7 +125,8 @@ struct NewTabSheet: View {
                 Section {
                     if agent == .claude {
                         TextField("Claude config folder", text: $config, prompt: Text("~/.claude"))
-                        Toggle("Remote control", isOn: $remote)
+                        Toggle("Code Mode", isOn: $code)
+                        Toggle("Remote control", isOn: Binding { remote && !code } set: { remote = $0 }).disabled(code)
                     }
                     if agent.asks { Toggle("Skip permissions", isOn: $bypass) }
                 }
@@ -149,13 +151,14 @@ struct NewTabSheet: View {
         .onAppear {
             if let draft = shown.draft {
                 (tab, agent, alias, choice, typed, config) = (draft.tab, draft.agent, draft.alias, draft.choice, draft.typed, draft.config)
-                (remote, bypass, parallel, newBranch) = (draft.remote, draft.bypass, draft.parallel, draft.newBranch)
+                (remote, bypass, code, parallel, newBranch) = (draft.remote, draft.bypass, draft.code, draft.parallel, draft.newBranch)
                 return
             }
             (tab, agent) = NewTab.last(of: current, among: TaskActions.actions(in: library), in: vault)
             alias = TaskActions.lastMachine(for: current, in: vault, library: library)?.alias
             remote = vault.settings.body.remote ?? true
             bypass = vault.settings.body.bypass ?? true
+            code = vault.settings.body.code ?? false
             choose()
         }
         .task(id: alias) {
@@ -334,9 +337,9 @@ struct NewTabSheet: View {
         guard ready, let machine else { return }
         if agent == .claude { TaskActions.setClaudeConfig(config.trimmingCharacters(in: .whitespaces), vault, on: machine) }
         let draft = Draft(tab: tab, agent: agent, alias: alias, choice: choice, typed: typed, config: config, remote: remote, bypass: bypass,
-                          parallel: parallel, newBranch: newBranch)
+                          code: code, parallel: parallel, newBranch: newBranch)
         library.start(agent, for: current, on: machine, repo: repo, branch: fresh, remote: remote,
-                      bypass: bypass) { [shown, failed] in
+                      bypass: bypass, code: code) { [shown, failed] in
             failed(Shown(draft: draft, problem: $0))
         }
         dismiss()

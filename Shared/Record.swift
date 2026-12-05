@@ -46,6 +46,9 @@ struct Record: Codable, Identifiable, Equatable {
         /// Whether the Agent runs without asking permission: a Vault's default in its settings,
         /// or an Agent session's own choice; nil is yes.
         var bypass: Bool?
+        /// Whether Claude starts in Code Mode, which no running session can switch: a Vault's
+        /// default in its settings, or a Claude session's own choice; nil is no.
+        var code: Bool?
         /// A Files Tab's two Sides, left first.
         var sides: [FileSide]?
         /// An Agent session warming up in a new Tab before its first message, which no list shows.

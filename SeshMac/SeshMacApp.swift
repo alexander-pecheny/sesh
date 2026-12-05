@@ -208,7 +208,7 @@ private struct StartSheetWindow: View {
     var body: some View {
         let task = vault.all(.task).first { !$0.scratchpad } ?? vault.create(.task, .init(title: "Check the sheet"))
         let draft = NewTabSheet.Draft(tab: .session, agent: .claude, alias: nil, choice: "\u{0}other", typed: typed, config: "", remote: true,
-                                      bypass: true, parallel: false, newBranch: "")
+                                      bypass: true, code: false, parallel: false, newBranch: "")
         NewTabSheet(vault: vault, task: task, shown: typed.trimmingCharacters(in: .whitespaces).isEmpty ? .init() : .init(draft: draft), failed: { _ in }, terminal: { _ in })
     }
 }
