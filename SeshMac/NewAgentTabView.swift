@@ -73,31 +73,7 @@ struct NewAgentTabView: View {
     }
 
     private var box: some View {
-        HStack(alignment: .bottom, spacing: Metric.gap) {
-            PastedRing(uploads: field.pasted)
-            PlainText(field: field, text: $tab.text, font: .systemFont(ofSize: Metric.title), lines: 12) { tab.send() }
-                .overlay(alignment: .leading) {
-                    if tab.text.isEmpty {
-                        Text("Message \(agent)").font(.ui(Metric.title)).foregroundStyle(flavour(.overlay0)).allowsHitTesting(false)
-                    }
-                }
-                .disabled(tab.sending != nil)
-                .padding(.horizontal, Metric.pad)
-                .padding(.vertical, Metric.gap)
-                .frame(minHeight: Metric.control)
-                .background(flavour(.base), in: .rect(cornerRadius: Metric.control / 2))
-                .foregroundStyle(flavour(.text))
-            let empty = tab.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tab.sending != nil
-            Button { tab.send() } label: {
-                Image.lucide("arrow-up", size: 18)
-                    .foregroundStyle(flavour(.base))
-                    .frame(width: Metric.control, height: Metric.control)
-                    .background(flavour(.mauve).opacity(empty ? 0.4 : 1), in: .circle)
-            }
-            .buttonStyle(.plain)
-            .disabled(empty)
-            .help("Send")
-        }
+        NewTabBox(tab: tab, outbox: tab.outbox, field: field, agent: agent)
     }
 
     /// What the Tab will be and where, in one row of menus.
@@ -168,6 +144,43 @@ struct NewAgentTabView: View {
             guard let failed = await library.replace(old, with: kind, in: record, on: machine) else { return }
             problem = failed
             tab.warm()
+        }
+    }
+}
+
+/// The message box of a new Tab, observing its text apart from the Tab.
+private struct NewTabBox: View {
+    @Environment(\.flavour) private var flavour
+    @ObservedObject var tab: NewAgentTab
+    @ObservedObject var outbox: Outbox
+    let field: PlainField
+    let agent: String
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: Metric.gap) {
+            PastedRing(uploads: field.pasted)
+            PlainText(field: field, text: $outbox.text, font: .systemFont(ofSize: Metric.title), lines: 12) { tab.send() }
+                .overlay(alignment: .leading) {
+                    if outbox.text.isEmpty {
+                        Text("Message \(agent)").font(.ui(Metric.title)).foregroundStyle(flavour(.overlay0)).allowsHitTesting(false)
+                    }
+                }
+                .disabled(tab.sending != nil)
+                .padding(.horizontal, Metric.pad)
+                .padding(.vertical, Metric.gap)
+                .frame(minHeight: Metric.control)
+                .background(flavour(.base), in: .rect(cornerRadius: Metric.control / 2))
+                .foregroundStyle(flavour(.text))
+            let empty = outbox.empty || tab.sending != nil
+            Button { tab.send() } label: {
+                Image.lucide("arrow-up", size: 18)
+                    .foregroundStyle(flavour(.base))
+                    .frame(width: Metric.control, height: Metric.control)
+                    .background(flavour(.mauve).opacity(empty ? 0.4 : 1), in: .circle)
+            }
+            .buttonStyle(.plain)
+            .disabled(empty)
+            .help("Send")
         }
     }
 }
