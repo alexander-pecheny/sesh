@@ -34,7 +34,8 @@ final class NewAgentTab: ObservableObject, Identifiable {
     @Published var remote: Bool? { didSet { if remote != oldValue { warm() } } }
     @Published var code: Bool? { didSet { if code != oldValue { warm() } } }
     @Published private(set) var state = State.starting
-    @Published var text = ""
+    /// The message being written, observed apart from the Tab so that typing redraws the box alone.
+    let outbox = Outbox()
     /// The message sent before the Agent was ready, which goes as soon as it is.
     @Published private(set) var sending: String?
 
@@ -84,7 +85,7 @@ final class NewAgentTab: ObservableObject, Identifiable {
 
     /// Sends the message now if the Agent is ready, else as soon as it is.
     func send() {
-        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = outbox.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, sending == nil else { return }
         sending = message
         switch state {
@@ -165,7 +166,7 @@ final class NewAgentTab: ObservableObject, Identifiable {
             session = nil
             guard mine == generation else { return }
             state = .failed(failure.message)
-            text = sending ?? text
+            outbox.text = sending ?? outbox.text
             sending = nil
         }
     }
@@ -182,7 +183,7 @@ final class NewAgentTab: ObservableObject, Identifiable {
         record.body.unsent = nil
         vault.write(record)
         session = nil
-        text = ""
+        outbox.text = ""
         library.turn(.new(id), into: .session(record.id), in: task)
         Task {
             let conversation = await library.conversation(for: record)
