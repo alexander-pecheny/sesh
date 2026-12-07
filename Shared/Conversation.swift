@@ -68,7 +68,12 @@ final class Conversation: ObservableObject {
     @Published var links: [LinkRule] = []
     /// Keeps one entry as a Bookmark; nil where there is no Journal to keep it in.
     var bookmark: ((SessionLog.Entry) -> Void)?
+    var unbookmark: ((SessionLog.Entry) -> Void)?
+    /// The items a Journal Entry links to, as a Bookmark does.
+    @Published var bookmarked: Set<String> = []
     var copyLink: ((SessionLog.Entry) -> Void)?
+    /// The row Find stands on, marked until Find closes.
+    @Published var found: String? { didSet { if let found, found != oldValue { scroll.reveal(found) } } }
     /// What is typed and not sent; it outlives the view, which goes with every switch of Task.
     let outbox = Outbox()
     var draft: String {
@@ -329,6 +334,27 @@ final class Conversation: ObservableObject {
             if rows.count == count { break }
         }
         focus = rows.contains(where: { $0.contains(id) }) ? id : rows.lazy.flatMap(\.entries).first?.id
+    }
+
+    /// The id of the nearest row holding `query` above `row`, or below it when not `up`, starting
+    /// from the end with no row. Going up loads earlier pages until one holds it or none is left.
+    func find(_ query: String, from row: String?, up: Bool) async -> String? {
+        let holds = { (row: SessionLog.Row) in
+            row.entries.contains { entry in
+                [entry.text ?? entry.summary, entry.command, entry.file].contains { $0?.localizedCaseInsensitiveContains(query) == true }
+            }
+        }
+        func start() -> Int? { row.flatMap { id in rows.firstIndex { $0.id == id } } }
+        guard up else {
+            let after = start().map { $0 + 1 } ?? rows.count
+            return rows[after...].first(where: holds)?.id
+        }
+        while true {
+            if let hit = rows[..<(start() ?? rows.count)].last(where: holds) { return hit.id }
+            let count = rows.count
+            await loadEarlier()
+            if rows.count == count { return nil }
+        }
     }
 
     /// Fetches the page of entries before the first one shown and puts it above.

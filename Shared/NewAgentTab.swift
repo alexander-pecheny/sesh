@@ -13,7 +13,7 @@ final class NewAgentTab: ObservableObject, Identifiable {
         case failed(String)
     }
 
-    let id = UUID().uuidString
+    let id: String
     let task: String
     let vault: Vault
     private weak var library: Library?
@@ -45,14 +45,36 @@ final class NewAgentTab: ObservableObject, Identifiable {
     private var chain: Task<Void, Never>?
     private var generation = 0
 
-    init(task: Record, in vault: Vault, library: Library) {
+    /// The choices of a new Tab, kept so that it reopens as it was after a restart; its text is a draft.
+    struct Kept: Codable {
+        var agent: String
+        var machine: String?
+        var repo: String?
+        var parallel: Bool
+        var bypass: Bool?
+        var remote: Bool?
+        var code: Bool?
+    }
+
+    var kept: Kept { Kept(agent: agent.rawValue, machine: machine, repo: repo, parallel: parallel, bypass: bypass, remote: remote, code: code) }
+    var draftKey: String { "new.\(id)" }
+
+    init(task: Record, in vault: Vault, library: Library, id: String = UUID().uuidString, kept: Kept? = nil) {
+        self.id = id
         self.task = task.id
         self.vault = vault
         self.library = library
-        agent = NewTab.last(of: task, among: TaskActions.actions(in: library), in: vault).agent
-        machine = TaskActions.lastMachine(for: task, in: vault, library: library)?.alias
+        agent = kept.flatMap { Agent(rawValue: $0.agent) } ?? NewTab.last(of: task, among: TaskActions.actions(in: library), in: vault).agent
+        machine = kept.map(\.machine) ?? TaskActions.lastMachine(for: task, in: vault, library: library)?.alias
         repo = nil
-        repo = scratchpad ? nil : recents.first
+        if let kept {
+            (repo, parallel, bypass, remote, code) = (kept.repo, kept.parallel, kept.bypass, kept.remote, kept.code)
+        } else {
+            repo = scratchpad ? nil : recents.first
+        }
+        let key = draftKey
+        outbox.text = library.draft(for: key)
+        outbox.save = { [weak library] in library?.saveDraft($0, for: key) }
     }
 
     var record: Record? { vault.records[task] }
@@ -68,8 +90,9 @@ final class NewAgentTab: ObservableObject, Identifiable {
     }
 
     /// Stops any warm Agent and starts one for the choices as they are now. Each start waits for
-    /// the one before it, and its cleanup, so two never fight over the Task's Worktree.
-    func warm() {
+    /// the one before it, and its cleanup, and for `after`, so two never fight over the Task's Worktree.
+    func warm(after: [Task<Void, Never>] = []) {
+        library?.keep(self)
         guard sending == nil else { return }
         generation += 1
         let mine = generation
@@ -77,6 +100,7 @@ final class NewAgentTab: ObservableObject, Identifiable {
         let before = chain
         chain = Task {
             await before?.value
+            for other in after { await other.value }
             await discard()
             guard mine == generation, state == .starting else { return }
             await start(branch: nil)

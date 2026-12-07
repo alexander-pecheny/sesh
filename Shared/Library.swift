@@ -100,7 +100,12 @@ final class Library: ObservableObject {
             for (id, conversation) in conversations where conversation.links != links && vault.records[id] != nil {
                 conversation.links = links
             }
+            let marks = bookmarks(in: vault)
+            for (id, conversation) in conversations where vault.records[id] != nil && conversation.bookmarked != marks[id] ?? [] {
+                conversation.bookmarked = marks[id] ?? []
+            }
             sweep(vault)
+            reopenNew(in: vault)
             for task in vault.all(.task).map(\.id) {
                 let local = tabs[task] ?? []
                 guard let shared = Strip.tabs(of: task, in: vault) else {
@@ -155,6 +160,8 @@ final class Library: ObservableObject {
         if case .pane = conversation.source { conversation.cache = cache }
         conversation.starting = launching.contains(session.id)
         conversation.bookmark = { [weak self] entry in self?.bookmark(entry, in: session.id) }
+        conversation.unbookmark = { [weak self] entry in self?.unbookmark(entry, in: session.id) }
+        conversation.bookmarked = vault(of: session.id).map { bookmarks(in: $0)[session.id] ?? [] } ?? []
         conversation.copyLink = { [weak self] entry in self?.copyLink(entry, in: session.id) }
         conversation.draft = drafts[session.id] ?? ""
         conversation.links = vault(of: session.id)?.settings.body.links ?? []
@@ -747,6 +754,36 @@ final class Library: ObservableObject {
         _ = vault.create(.entry, .init(text: "\(quote)\n\n[\(name)](\(url.absoluteString))", task: task, edited: now, at: now))
     }
 
+    /// Takes back an item's Bookmarks: deletes each Entry linking to it that was never edited, and
+    /// shows the Journal when one was, since the user wrote in it.
+    func unbookmark(_ entry: SessionLog.Entry, in session: String) {
+        guard let vault = vault(of: session), let task = vault.records[session]?.body.task else { return }
+        let link = "\(session)/\(entry.id)"
+        let linking = vault.all(.entry).filter { Self.linked(in: $0.body.text ?? "", vault: vault.name).contains(link) }
+        let untouched = linking.filter { $0.body.edited == $0.body.at }
+        untouched.forEach(vault.delete)
+        if untouched.count < linking.count { open(.journal, in: task) }
+    }
+
+    /// The items each Agent session of the Vault has a Journal Entry linking to, by session.
+    private func bookmarks(in vault: Vault) -> [String: Set<String>] {
+        var marks: [String: Set<String>] = [:]
+        for entry in vault.all(.entry) {
+            for link in Self.linked(in: entry.body.text ?? "", vault: vault.name) {
+                let parts = link.split(separator: "/")
+                if parts.count == 2 { marks[String(parts[0]), default: []].insert(String(parts[1])) }
+            }
+        }
+        return marks
+    }
+
+    /// The `session/item` of every link into the Vault that a text holds.
+    private static func linked(in text: String, vault: String) -> [String] {
+        let prefix = "sesh://\(vault)/"
+        guard text.contains(prefix) else { return [] }
+        return text.components(separatedBy: prefix).dropFirst().map { String($0.prefix { !")>] \n\t".contains($0) }) }
+    }
+
     /// Opens what a `sesh://` link names: an item of an Agent session, in whichever Task has it.
     func follow(_ url: URL) -> Bool {
         guard url.scheme == "sesh", let name = url.host(), let vault = vaults.first(where: { $0.name == name }) else { return false }
@@ -802,7 +839,9 @@ final class Library: ObservableObject {
         case .terminal(let id): closeTerminal(id)
         case .document(let id): documents[id] = nil
         case .preview(let files): previews[files] = nil
-        case .new(let id): newTabs.removeValue(forKey: id)?.close()
+        case .new(let id):
+            newTabs.removeValue(forKey: id)?.close()
+            forgetNew(id)
         default: break
         }
         remove(tab, from: task)
@@ -822,7 +861,10 @@ final class Library: ObservableObject {
 
     /// Puts `tab` where `old` was on the strip, as what it became.
     func turn(_ old: TabItem, into tab: TabItem, in task: String) {
-        if case .new(let id) = old { newTabs[id] = nil }
+        if case .new(let id) = old {
+            newTabs[id] = nil
+            forgetNew(id)
+        }
         tabs[task]?.removeAll { $0 == tab }
         if let index = tabs[task]?.firstIndex(of: old) { tabs[task]?[index] = tab } else { tabs[task, default: []].append(tab) }
         current[task] = tab
@@ -834,15 +876,42 @@ final class Library: ObservableObject {
     private func sweep(_ vault: Vault) {
         let held = Set(newTabs.values.compactMap(\.warming))
         for session in vault.all(.session) where session.body.unsent?.device == Device.id && !held.contains(session.id) {
-            guard sweeping.insert(session.id).inserted else { continue }
-            Task {
+            guard sweeping[session.id] == nil else { continue }
+            sweeping[session.id] = Task {
                 await TaskActions.discard(session, in: vault)
-                sweeping.remove(session.id)
+                sweeping[session.id] = nil
             }
         }
     }
 
-    private var sweeping: Set<String> = []
+    private var sweeping: [String: Task<Void, Never>] = [:]
+
+    /// The choices of the new Tabs open here, by id, so each reopens after a restart.
+    private var keptNew = UserDefaults.standard.data(forKey: "newTabs").flatMap {
+        try? JSONDecoder().decode([String: NewAgentTab.Kept].self, from: $0)
+    } ?? [:] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(keptNew), forKey: "newTabs") }
+    }
+
+    func keep(_ tab: NewAgentTab) { keptNew[tab.id] = tab.kept }
+
+    private func forgetNew(_ id: String) {
+        keptNew[id] = nil
+        saveDraft("", for: "new.\(id)")
+    }
+
+    /// Opens again the new Tabs the app quit with, once their Task has loaded. Each warms a fresh
+    /// Agent after the sweep has taken back the one the last run left.
+    private func reopenNew(in vault: Vault) {
+        for (task, open) in tabs {
+            guard let record = vault.records[task], !record.deleted else { continue }
+            for case .new(let id) in open where newTabs[id] == nil {
+                let tab = NewAgentTab(task: record, in: vault, library: self, id: id, kept: keptNew[id])
+                newTabs[id] = tab
+                tab.warm(after: Array(sweeping.values))
+            }
+        }
+    }
 
     private func loss(closing tab: TabItem) -> String? {
         switch tab {

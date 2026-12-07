@@ -76,6 +76,10 @@ struct SeshMacApp: App {
     }
 
     private func find(_ action: NSTextFinder.Action) {
+        // A Conversation is no text view, so it takes Find itself.
+        if let task = library.selection, library.current[task]?.conversation == true {
+            return NotificationCenter.default.post(name: .findInConversation, object: action)
+        }
         let sender = NSMenuItem()
         sender.tag = action.rawValue
         NSApp.sendAction(#selector(NSResponder.performTextFinderAction(_:)), to: nil, from: sender)

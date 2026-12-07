@@ -13,20 +13,23 @@ enum TabItem: Hashable, Identifiable, Codable {
     case found(machine: String?, path: String, agent: String, title: String)
     /// The file a Files Tab, named by its record, last opened, on the Mac only until it is kept.
     case preview(String)
-    /// A Tab before its first message, on this device only (NewAgentTab).
+    /// A Tab before its first message, on this device only (NewAgentTab), kept with its text across restarts.
     case new(String)
 
     var id: Self { self }
 
     var preview: Bool { if case .preview = self { true } else { false } }
 
-    /// Whether the Tab reopens after a restart; a Preview and a new Tab hold only what this run made.
-    var kept: Bool {
+    /// Whether the Tab shows a Conversation.
+    var conversation: Bool {
         switch self {
-        case .preview, .new: false
-        default: true
+        case .session, .subagent, .found: true
+        default: false
         }
     }
+
+    /// Whether the Tab reopens after a restart; a Preview holds only what this run made.
+    var kept: Bool { !preview }
 
     /// The Agent session or Document shown, the only Tabs that can move to another Task.
     var record: String? {
