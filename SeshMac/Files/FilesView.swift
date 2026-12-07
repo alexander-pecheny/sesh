@@ -47,9 +47,9 @@ struct FilesView: View {
             AskSheet(asking: asked) { answer($0, to: asked) }
         }
         .confirmationDialog(deleteQuestion, isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } })) {
-            Button("Delete", role: .destructive) { remove(deleting, on: model.current, confirmed: true) }
+            Button(trashes ? "Move to Trash" : "Delete", role: .destructive) { remove(deleting, on: model.current, confirmed: true) }
         } message: {
-            Text("\(model.current.title) has no Trash, so this cannot be undone.")
+            Text(trashes ? "You can put it back from the Trash." : "\(model.current.title) has no Trash, so this cannot be undone.")
         }
     }
 
@@ -58,8 +58,11 @@ struct FilesView: View {
         return [nil] + hosts + phones.all.map { "phone:" + $0.udid }
     }
 
+    private var trashes: Bool { model.current.machine == nil }
+
     private var deleteQuestion: String {
-        deleting.count == 1 ? "Delete “\(FilePaths.name(deleting[0]))”?" : "Delete \(deleting.count) items?"
+        let verb = trashes ? "Move to Trash" : "Delete"
+        return deleting.count == 1 ? "\(verb) “\(FilePaths.name(deleting[0]))”?" : "\(verb) \(deleting.count) items?"
     }
 
     /// The ⌘ keys, active only while a Side's list has the focus, so the path field keeps its own.
@@ -137,10 +140,9 @@ struct FilesView: View {
         }
     }
 
-    /// The Mac's files go to the Trash at once; elsewhere deleting asks first.
     private func remove(_ paths: [String], on side: FileSideModel, confirmed: Bool) {
         guard !paths.isEmpty, side.files.writable(side.folder) else { return }
-        guard confirmed || side.machine == nil else { return deleting = paths }
+        guard confirmed else { return deleting = paths }
         deleting = []
         Task {
             do { try await side.files.delete(paths) } catch { side.fail(error) }
