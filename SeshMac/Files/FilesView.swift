@@ -248,52 +248,13 @@ private struct SideView: View {
     let index: Int
     let act: (FilesView.Action) -> Void
     @State private var typed = ""
-    @State private var lastTyped = Date.distantPast
 
     var body: some View {
         let rows = side.shown(hidden: hidden)
         VStack(spacing: 0) {
             header
             Divider()
-            Table(rows, selection: $side.selection, sortOrder: $side.order) {
-                TableColumn("Name", value: \.name, comparator: .localizedStandard) { entry in
-                    Label { Text(entry.name).lineLimit(1).truncationMode(.middle) } icon: {
-                        Image(systemName: entry.folder ? "folder.fill" : "doc").foregroundStyle(entry.folder ? flavour(.blue) : flavour(.subtext0))
-                    }
-                    .opacity(entry.name.hasPrefix(".") ? 0.6 : 1)
-                }
-                TableColumn("Size", value: \.bytes) { entry in
-                    Text(entry.folder ? "—" : entry.size.map { $0.formatted(.byteCount(style: .file)) } ?? "")
-                        .monospacedDigit().foregroundStyle(flavour(.subtext0)).frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                .width(80)
-                TableColumn("Modified", value: \.date) { entry in
-                    Text(entry.modified.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
-                        .monospacedDigit().foregroundStyle(flavour(.subtext0))
-                }
-                .width(150)
-            }
-            .contextMenu(forSelectionType: String.self) { names in
-                if !names.isEmpty {
-                    Button("Open") { act(.open) }
-                    Button("Copy to Other Side") { act(.copy) }
-                    Button("Move to Other Side") { act(.move) }
-                    Button("Download") { act(.download) }
-                    Divider()
-                    if names.count == 1 { Button("Rename…") { act(.rename) } }
-                    Button("Copy Path") { Pasteboard.copy(names.map(side.path(of:)).joined(separator: "\n")) }
-                    Divider()
-                    Button("Delete", role: .destructive) { act(.delete) }
-                } else {
-                    Button("New Folder…") { act(.newFolder) }
-                    Button("New File…") { act(.newFile) }
-                    Button("Refresh") { act(.refresh) }
-                }
-            } primaryAction: { _ in act(.open) }
-            .alternatingRowBackgrounds(.disabled)
-            .scrollContentBackground(.hidden)
-            .focused(focused, equals: index)
-            .onKeyPress(phases: .down) { press in key(press, rows: rows) }
+            ScrollViewReader { proxy in list(rows, proxy: proxy) }
             footer
         }
         .background(flavour(.base))
@@ -301,6 +262,64 @@ private struct SideView: View {
             guard let udid = side.machine.flatMap(FileMachines.phone), side.problem != nil, phones.contains(where: { $0.udid == udid }) else { return }
             Task { await side.refresh() }
         }
+    }
+
+    private func list(_ rows: [FileEntry], proxy: ScrollViewProxy) -> some View {
+        Table(rows, selection: $side.selection, sortOrder: $side.order) {
+            TableColumn("Name", value: \.name, comparator: .localizedStandard) { entry in
+                Label { Text(entry.name).lineLimit(1).truncationMode(.middle) } icon: {
+                    Image(systemName: entry.folder ? "folder.fill" : "doc").foregroundStyle(entry.folder ? flavour(.blue) : flavour(.subtext0))
+                }
+                .opacity(entry.name.hasPrefix(".") ? 0.6 : 1)
+            }
+            TableColumn("Size", value: \.bytes) { entry in
+                Text(entry.folder ? "—" : entry.size.map { $0.formatted(.byteCount(style: .file)) } ?? "")
+                    .monospacedDigit().foregroundStyle(flavour(.subtext0)).frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .width(80)
+            TableColumn("Modified", value: \.date) { entry in
+                Text(entry.modified.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
+                    .monospacedDigit().foregroundStyle(flavour(.subtext0))
+            }
+            .width(150)
+        }
+        .contextMenu(forSelectionType: String.self) { names in
+            if !names.isEmpty {
+                Button("Open") { act(.open) }
+                Button("Copy to Other Side") { act(.copy) }
+                Button("Move to Other Side") { act(.move) }
+                Button("Download") { act(.download) }
+                Divider()
+                if names.count == 1 { Button("Rename…") { act(.rename) } }
+                Button("Copy Path") { Pasteboard.copy(names.map(side.path(of:)).joined(separator: "\n")) }
+                Divider()
+                Button("Delete", role: .destructive) { act(.delete) }
+            } else {
+                Button("New Folder…") { act(.newFolder) }
+                Button("New File…") { act(.newFile) }
+                Button("Refresh") { act(.refresh) }
+            }
+        } primaryAction: { _ in act(.open) }
+        .alternatingRowBackgrounds(.disabled)
+        .scrollContentBackground(.hidden)
+        .focused(focused, equals: index)
+        .onKeyPress(phases: .down) { press in key(press, rows: rows, proxy: proxy) }
+        .onDeleteCommand { back(rows, proxy: proxy) }
+        .overlay(alignment: .bottomLeading) { if !typed.isEmpty { search(found: match(rows) != nil) } }
+        .task(id: typed) {
+            guard !typed.isEmpty, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+            typed = ""
+        }
+    }
+
+    private func search(found: Bool) -> some View {
+        Label(typed, systemImage: "magnifyingglass")
+            .font(.ui(Metric.small))
+            .foregroundStyle(found ? flavour(.text) : flavour(.red))
+            .padding(.horizontal, Metric.pad)
+            .padding(.vertical, Metric.tiny)
+            .background(flavour(.surface0), in: RoundedRectangle(cornerRadius: Metric.corner))
+            .padding(Metric.gap)
     }
 
     private var header: some View {
@@ -358,7 +377,7 @@ private struct SideView: View {
     }
 
     /// Keys without ⌘, which reach the focused list itself.
-    private func key(_ press: KeyPress, rows: [FileEntry]) -> KeyPress.Result {
+    private func key(_ press: KeyPress, rows: [FileEntry], proxy: ScrollViewProxy) -> KeyPress.Result {
         let plain = press.modifiers.subtracting([.function, .numericPad]).isEmpty
         switch press.key {
         case .tab where plain || press.modifiers == .shift:
@@ -368,7 +387,7 @@ private struct SideView: View {
             act(.open)
             return .handled
         case .delete where plain:
-            act(.up)
+            back(rows, proxy: proxy)
             return .handled
         case .space where plain:
             mark(rows)
@@ -385,7 +404,8 @@ private struct SideView: View {
         }
         guard plain || press.modifiers == .shift, let character = press.characters.first, !character.isWhitespace,
               character.isLetter || character.isNumber || character.isPunctuation else { return .ignored }
-        jump(to: String(character), rows: rows)
+        typed += String(character)
+        jump(rows, proxy: proxy)
         return .handled
     }
 
@@ -396,12 +416,23 @@ private struct SideView: View {
         if last + 1 < rows.count { side.selection.insert(rows[last + 1].name) }
     }
 
-    /// Typing a name moves to the first row that starts with what was typed in the last second.
-    private func jump(to character: String, rows: [FileEntry]) {
-        typed = Date().timeIntervalSince(lastTyped) < 1 ? typed + character : character
-        lastTyped = Date()
+    /// Typing a name moves to the first row that starts with what was typed, until 1.5 seconds pass without a key.
+    private func jump(_ rows: [FileEntry], proxy: ScrollViewProxy) {
+        guard let found = match(rows) else { return }
+        side.selection = [found.name]
+        proxy.scrollTo(found.id)
+    }
+
+    private func match(_ rows: [FileEntry]) -> FileEntry? {
         let lower = typed.lowercased()
-        if let found = rows.first(where: { $0.name.lowercased().hasPrefix(lower) }) { side.selection = [found.name] }
+        return rows.first { $0.name.lowercased().hasPrefix(lower) }
+    }
+
+    /// Backspace takes back a typed character while a search shows, and otherwise goes up a folder.
+    private func back(_ rows: [FileEntry], proxy: ScrollViewProxy) {
+        guard !typed.isEmpty else { return act(.up) }
+        typed.removeLast()
+        if !typed.isEmpty { jump(rows, proxy: proxy) }
     }
 }
 
