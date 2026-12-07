@@ -118,6 +118,21 @@ final class Vault: ObservableObject, Identifiable, Records {
         try? JSONEncoder().encode(saved).write(to: file, options: .atomic)
     }
 
+    private var saving = false
+
+    /// Saves once after a batch of records, since each save writes the whole Vault: one per
+    /// record froze the app for minutes while a large Vault caught up.
+    private func saveSoon() {
+        guard !saving else { return }
+        saving = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self else { return }
+            saving = false
+            save()
+        }
+    }
+
     // MARK: Writing
 
     /// Changes a record here at once and queues it for the Host. An editor passes the seq it
@@ -211,9 +226,9 @@ final class Vault: ObservableObject, Identifiable, Records {
             } else {
                 records[record.id] = record
             }
-            save()
+            saveSoon()
         case "head":
-            if let head = line.seq { seq = max(seq, head); save() }
+            if let head = line.seq { seq = max(seq, head); saveSoon() }
             notice(line.moved)
         case "vault_error": problem = line.message
         default: break
