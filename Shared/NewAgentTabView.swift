@@ -64,21 +64,23 @@ struct NewAgentTabView: View {
     /// A pasted image goes to the machine the Agent starts on, and its path into the message.
     private func appeared() {
         DispatchQueue.main.async { field.focus() }
+        #if os(macOS)
         field.catchesTyping = true
         field.pasteImage = { [tab] data, ext, progress in
             let path = await TaskActions.machine(tab.machine).upload(data, ext: ext, progress: progress)
             if path == nil, !Task.isCancelled { problem = "Sesh could not upload the pasted image." }
             return path
         }
+        #endif
     }
 
     private var box: some View {
         NewTabBox(tab: tab, outbox: tab.outbox, field: field, agent: agent)
     }
 
-    /// What the Tab will be and where, in one row of menus.
+    /// What the Tab will be and where, in one row of menus, which scrolls on a narrow screen.
     private var choices: some View {
-        HStack(spacing: Metric.wide) {
+        TabChoices {
             Menu {
                 ForEach(NewTab.offered.filter { $0 != .session }) { kind in
                     Button(kind.title) { become(kind) }
@@ -94,11 +96,7 @@ struct NewAgentTabView: View {
             }
             if !tab.scratchpad { folder }
             more
-            Spacer()
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .font(.ui(Metric.note))
         .disabled(tab.sending != nil)
     }
 
@@ -155,10 +153,17 @@ private struct NewTabBox: View {
     @ObservedObject var outbox: Outbox
     let field: PlainField
     let agent: String
+    @State private var picking = false
 
     var body: some View {
         HStack(alignment: .bottom, spacing: Metric.gap) {
+            #if os(iOS)
+            if let link = TaskActions.machine(tab.machine).uploads {
+                UploadButton(link: link) { picking = true }
+            }
+            #else
             PastedRing(uploads: field.pasted)
+            #endif
             PlainText(field: field, text: $outbox.text, font: .systemFont(ofSize: Metric.title), lines: 12) { tab.send() }
                 .overlay(alignment: .leading) {
                     if outbox.text.isEmpty {
@@ -182,6 +187,34 @@ private struct NewTabBox: View {
             .disabled(empty)
             .help("Send")
         }
+        #if os(iOS)
+        .sheet(isPresented: $picking) {
+            PhotoPicker { results in
+                picking = false
+                TaskActions.machine(tab.machine).uploads?.upload(results) { field.insertPaths($0) }
+            }
+            .ignoresSafeArea()
+        }
+        #endif
+    }
+}
+
+/// A Tab's row of menus: borderless on the Mac, and on the phone a strip that scrolls sideways.
+struct TabChoices<Content: View>: View {
+    @Environment(\.flavour) private var flavour
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let row = HStack(spacing: Metric.wide) {
+            content
+            Spacer()
+        }
+        .font(.ui(Metric.note))
+        #if os(macOS)
+        row.menuStyle(.borderlessButton).fixedSize().frame(maxWidth: .infinity, alignment: .leading)
+        #else
+        ScrollView(.horizontal, showsIndicators: false) { row.tint(flavour(.subtext0)) }
+        #endif
     }
 }
 
@@ -197,7 +230,11 @@ extension Library {
             let document = vault.create(.document, .init(title: "Untitled", text: "", task: task.id, edited: 0))
             open(.document(document.id), in: task.id)
         case .files:
+            #if os(macOS)
             openFiles(nil, on: machine, in: task.id)
+            #else
+            return nil
+            #endif
         }
         if let made = current[task.id], made != old { turn(old, into: made, in: task.id) }
         return nil

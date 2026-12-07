@@ -96,7 +96,7 @@ in the same folder or the same place under its home, or Fork it under a new sess
 _Avoid_: closed, killed, dead
 
 **New Tab**, **Unsent**:
-On the Mac a new Tab opens at once as a message box, with its kind, Agent, machine and folder
+A new Tab opens at once as a message box, with its kind, Agent, machine and folder
 chosen under it. Behind it an unsent Agent session warms up, and starts again whenever a
 choice changes. The first message makes it an ordinary Agent session in the same Tab. Closing
 the Tab, choosing another kind, or quitting first takes the unsent session back, with the
