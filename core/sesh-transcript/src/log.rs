@@ -246,7 +246,32 @@ impl Log {
                 self.put_item(session, &id, Some(place), true, entry.as_deref(), &body)?;
                 self.above_question(session, &id, &body)
             }
+            Change::Restore { entry, body, after } => {
+                let row = |entry: &str| {
+                    self.db
+                        .query_row("SELECT id, ord FROM items WHERE session = ?1 AND entry = ?2 ORDER BY gone LIMIT 1", [session, entry], |row| {
+                            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                        })
+                        .optional()
+                        .map_err(sql)
+                };
+                if let Some((id, _)) = row(&entry)? {
+                    return self.put_item(session, &id, None, true, Some(&entry), &body);
+                }
+                let Some((_, before)) = row(&after)? else { return Ok(()) };
+                for later in self.items("WHERE session = ?1 AND ord > ?2 ORDER BY ord DESC", params![session, before])? {
+                    self.move_item(session, later["id"].as_str().unwrap_or_default(), later["ord"].as_i64().unwrap_or_default() + 1)?;
+                }
+                self.put_item(session, &entry, Some(before + 1), true, Some(&entry), &body)
+            }
         }
+    }
+
+    /// The Transcript entries the log shows for `session`.
+    pub fn entries(&self, session: &str) -> Result<std::collections::HashSet<String>> {
+        let mut query = self.db.prepare("SELECT entry FROM items WHERE session = ?1 AND entry IS NOT NULL AND gone = 0").map_err(sql)?;
+        let entries = query.query_map([session], |row| row.get(0)).map_err(sql)?;
+        entries.collect::<std::result::Result<_, _>>().map_err(sql)
     }
 
     /// Moves Claude's words above the question right before them: its hook reports the
@@ -384,6 +409,16 @@ impl Writer {
     /// The name sesh-mux gave the session's Agent.
     pub fn name(&self) -> Option<&str> {
         self.summary["name"].as_str()
+    }
+
+    /// The helper that last read the whole Transcript against the log.
+    pub fn audited(&self) -> Option<&str> {
+        self.summary["audited"].as_str()
+    }
+
+    pub fn set_audited(&mut self, log: &Log, by: &str) -> Result<()> {
+        self.summary["audited"] = by.into();
+        log.put_session(&self.session, &self.summary)
     }
 
     /// The Transcript cursor the session was last read to, so a restart picks up there.

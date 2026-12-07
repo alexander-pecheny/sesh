@@ -553,7 +553,7 @@ fn settled(source: &mut dyn Source, pane_id: &str, live: &Reconciler) -> Option<
 }
 
 /// Results kept as they are sent: a follower holds hundreds of entries for days.
-fn slim(entries: &mut [Entry]) {
+pub(crate) fn slim(entries: &mut [Entry]) {
     for entry in entries.iter_mut().filter(|entry| entry.kind == "result") {
         *entry = entry.clipped();
     }

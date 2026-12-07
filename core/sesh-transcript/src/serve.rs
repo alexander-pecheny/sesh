@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::agent::{transcript_path, Agent};
-use crate::follower::{Event, Follower, Mux, Input, Source};
+use crate::follower::{slim, Event, Follower, Mux, Input, Source};
 use crate::log::{Log, Writer};
-use crate::reconcile::{HANDED, LOST, QUEUED, SENT};
-use crate::Transcript;
+use crate::reconcile::{Change, HANDED, LOST, QUEUED, SENT};
+use crate::{Entry, Transcript};
 
 pub const PROTOCOL: u64 = 5;
 const TICK: Duration = Duration::from_millis(100);
@@ -105,6 +105,33 @@ struct Followed {
     follower: Follower,
     writer: Writer,
     seen: Instant,
+    /// Whether the Agent was working at the last tick, so the end of its turn is seen.
+    working: bool,
+    auditing: bool,
+}
+
+/// A session whose whole Transcript is to be read against its log, and what reading it found.
+type Audit = (String, Agent, PathBuf);
+type Audited = (String, PathBuf, Option<Vec<Entry>>);
+
+/// Reads Transcripts whole on a thread of its own, one at a time, so the follower's loop never
+/// waits on a long one and a new helper checking every session takes one core at most.
+fn auditor() -> (mpsc::Sender<Audit>, mpsc::Receiver<Audited>) {
+    let (ask, jobs) = mpsc::channel::<Audit>();
+    let (done, results) = mpsc::channel();
+    std::thread::spawn(move || {
+        for (key, agent, path) in jobs {
+            let mut transcript = Transcript::new(agent, &path);
+            let entries = transcript.read(None).ok().map(|_| {
+                slim(&mut transcript.entries);
+                transcript.entries
+            });
+            if done.send((key, path, entries)).is_err() {
+                return;
+            }
+        }
+    });
+    (ask, results)
 }
 
 /// What the follower does each tick, apart from sockets, so a recording can drive it too.
@@ -130,12 +157,13 @@ pub struct Machine {
     /// When this follower first listed the panes, until it has ended the sessions an earlier
     /// follower left as running.
     first: Option<Instant>,
+    audits: (mpsc::Sender<Audit>, mpsc::Receiver<Audited>),
 }
 
 impl Machine {
     pub fn new(log: Log, source: Shared) -> Self {
         let (hands, failed): (Hands, _) = (Arc::new(|| Box::new(Mux)), mpsc::channel());
-        Machine { log, source, sessions: HashMap::new(), panes: Vec::new(), hands, acts: HashMap::new(), playing: Arc::default(), leaving: None, failed, now: Instant::now(), taken: VecDeque::new(), first: Some(Instant::now()) }
+        Machine { log, source, sessions: HashMap::new(), panes: Vec::new(), hands, acts: HashMap::new(), playing: Arc::default(), leaving: None, failed, now: Instant::now(), taken: VecDeque::new(), first: Some(Instant::now()), audits: auditor() }
     }
 
     pub fn with_hands(self, hands: Hands) -> Self {
@@ -162,6 +190,9 @@ impl Machine {
                 _ => {}
             }
         }
+        while let Ok((key, path, entries)) = self.audits.1.try_recv() {
+            self.repair(&key, &path, entries)?;
+        }
         let mut hands = Vec::new();
         // A queue let go of ends its thread once the acts already in it are played.
         self.acts.retain(|key, _| panes.iter().any(|pane| pane["pane_id"] == key.as_str()));
@@ -186,6 +217,13 @@ impl Machine {
                 }
                 let events = followed.follower.drain();
                 followed.writer.apply(&self.log, &events, Some(pane))?;
+                // A new helper reads each Transcript whole once, and every helper does after a turn.
+                let working = followed.follower.state() == Some("working");
+                let due = followed.writer.audited() != Some(crate::version().as_str()) || followed.working && !working;
+                followed.working = working;
+                if let (true, false, Some((agent, path))) = (due, followed.auditing, followed.follower.transcript()) {
+                    followed.auditing = self.audits.0.send((key.to_string(), agent, path)).is_ok();
+                }
                 continue;
             }
             let writer = Writer::new(key, &self.log)?;
@@ -193,7 +231,7 @@ impl Machine {
             follower.adopt(&writer.adopted(), now);
             let since = writer.cursor().map(str::to_string);
             follower.start(pane, since.as_deref())?;
-            let mut followed = Followed { follower, writer, seen: now };
+            let mut followed = Followed { follower, writer, seen: now, working: false, auditing: false };
             let events = followed.follower.drain();
             followed.writer.apply(&self.log, &events, Some(pane))?;
             self.sessions.insert(key.to_string(), followed);
@@ -239,6 +277,33 @@ impl Machine {
             None => self.log.session(key)?.and_then(|summary| summary["name"].as_str().map(str::to_string)),
         };
         Ok(logged.is_some_and(|logged| logged != name))
+    }
+
+    /// Puts back every entry of the Transcript, read whole, that the log lacks between the first
+    /// and the last it holds, as a parser fixed since put them there. Entries past the last are
+    /// for the follower to read.
+    fn repair(&mut self, key: &str, path: &Path, entries: Option<Vec<Entry>>) -> Result<()> {
+        let Some(followed) = self.sessions.get_mut(key) else { return Ok(()) };
+        followed.auditing = false;
+        let (Some(entries), true) = (entries, followed.follower.transcript().is_some_and(|(_, now)| now == path)) else {
+            return followed.writer.set_audited(&self.log, &crate::version());
+        };
+        let held = self.log.entries(key)?;
+        let shown: Vec<bool> = entries.iter().map(|entry| held.contains(&entry.id)).collect();
+        if let (Some(first), Some(last)) = (shown.iter().position(|&shown| shown), shown.iter().rposition(|&shown| shown)) {
+            for at in (first..=last).filter(|&at| !shown[at]) {
+                let (entry, after) = (&entries[at], entries[at - 1].id.clone());
+                let body = serde_json::to_value(entry.clipped()).unwrap_or_default();
+                self.log.change(key, Change::Restore { entry: entry.id.clone(), body, after })?;
+                // A message the device still shows as waiting is the one restored.
+                if entry.kind == "user" && followed.follower.live.deliver(entry, self.now).is_some() {
+                    followed.follower.emit_live()?;
+                }
+            }
+            let events = followed.follower.drain();
+            followed.writer.apply(&self.log, &events, None)?;
+        }
+        followed.writer.set_audited(&self.log, &crate::version())
     }
 
     /// Plays what a device asked into the session's pane off the follower's loop, since a stop
@@ -1166,6 +1231,44 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(texts, ["new task"]);
         assert_eq!(summary["name"], "new-claude");
+    }
+
+    #[test]
+    fn a_new_helper_puts_back_an_entry_an_older_one_lost_in_its_place() {
+        let dir = std::env::temp_dir().join(format!("sesh-audit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let transcript = dir.join("claude.jsonl");
+        let line = |kind: &str, content: Value| json!({"type": kind, "timestamp": "2026-12-07T23:18:14Z", "origin": {"kind": "human"}, "message": {"role": kind, "content": content}});
+        let lines = [
+            line("user", json!("first question")),
+            line("assistant", json!([{"type": "text", "text": "first answer"}])),
+            line("user", json!("second question")),
+            line("assistant", json!([{"type": "text", "text": "second answer"}])),
+        ];
+        std::fs::write(&transcript, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+        let panes = [json!({"pane_id": "w1:p1", "agent": "claude", "agent_status": "idle",
+            "agent_session": {"kind": "path", "value": transcript.to_str().unwrap()}})];
+        let texts = |log: &Log| -> Vec<Value> { log.last("w1:p1", 10).unwrap().iter().map(|item| item["entry"]["text"].clone()).collect() };
+        let log = Log::open(&dir.join("sessions.db")).unwrap();
+        let mut older = Machine::new(log, Shared(Rc::new(RefCell::new(Quiet))));
+        older.tick(&panes, Instant::now()).unwrap();
+        let lost = older.log.last("w1:p1", 10).unwrap()[2]["entry"]["id"].as_str().unwrap().to_string();
+        older.log.change("w1:p1", Change::Forget(lost)).unwrap();
+        let mut summary = older.log.session("w1:p1").unwrap().unwrap();
+        summary["audited"] = "an older helper".into();
+        older.log.put_session("w1:p1", &summary).unwrap();
+        let broken = texts(&older.log);
+        drop(older);
+        let mut newer = Machine::new(Log::open(&dir.join("sessions.db")).unwrap(), Shared(Rc::new(RefCell::new(Quiet))));
+        let start = Instant::now();
+        for tick in 0..50 {
+            newer.tick(&panes, start + TICK * tick).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let repaired = texts(&newer.log);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(broken, ["first question", "first answer", "second answer"]);
+        assert_eq!(repaired, ["first question", "first answer", "second question", "second answer"]);
     }
 
     #[test]
