@@ -41,6 +41,8 @@ final class FileSideModel: ObservableObject {
     @Published var order = [KeyPathComparator(\FileEntry.name, comparator: .localizedStandard)]
     @Published private(set) var problem: String?
     @Published private(set) var loading = false
+    /// What was typed to find a row, cleared when typing pauses.
+    @Published var typed = ""
     /// Called when the Side looks somewhere else, for its Tab to remember.
     var moved: () -> Void = {}
     /// Every folder either Side listed, by Machine and folder, shown at once on a return while it is listed afresh.
