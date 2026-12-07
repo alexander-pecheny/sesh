@@ -207,6 +207,21 @@ fn a_prompt_claude_resent_with_more_text_before_replying_replaces_the_first() {
 }
 
 #[test]
+fn messages_queued_mid_turn_and_taken_at_one_step_all_stay() {
+    let scratch = Scratch::new("queued");
+    let prompt = |uuid: &str, parent: &str, text: &str| {
+        json!({"type": "user", "uuid": uuid, "parentUuid": parent, "promptSource": "queued", "turnPosition": {"promptIndex": 2, "turnIndex": 2}, "timestamp": AT, "origin": {"kind": "human"}, "message": {"role": "user", "content": text}})
+    };
+    let note = json!({"type": "attachment", "uuid": "a1", "parentUuid": "u1", "timestamp": AT, "attachment": {"type": "output_style"}});
+    let lines = [prompt("u1", "r0", "github supports no post-quantum keys"), note, prompt("u2", "a1", "pls check what github supports")];
+    let path = scratch.write("queued.jsonl", &lines);
+    let mut transcript = Transcript::new(Agent::Claude, &path);
+    transcript.read(None).unwrap();
+    let texts: Vec<_> = transcript.entries.iter().map(|entry| entry.text.clone().unwrap_or_default()).collect();
+    assert_eq!(texts, ["github supports no post-quantum keys", "pls check what github supports"]);
+}
+
+#[test]
 fn a_message_sent_during_compact_follows_the_command_claude_writes_again_under_its_prompt() {
     let user = |prompt: &str, content: &str| {
         json!({"type": "user", "promptId": prompt, "timestamp": AT, "origin": {"kind": "human"}, "message": {"role": "user", "content": content}})
