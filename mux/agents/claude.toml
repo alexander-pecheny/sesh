@@ -30,4 +30,4 @@ menu = "Esc to cancel · Tab to amend"
 
 [questions]
 menu = "Enter to select ·"
-submit = "Ready to submit your answers?"
+submit = "Submit answers"

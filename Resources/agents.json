@@ -15,7 +15,7 @@
     ],
     "questions": {
       "menu": "Enter to select ·",
-      "submit": "Ready to submit your answers?"
+      "submit": "Submit answers"
     },
     "resume": {
       "args": [
