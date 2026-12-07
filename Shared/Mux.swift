@@ -16,10 +16,34 @@ enum Mux {
         chmod 755 ~/.sesh/bin/sesh-mux-import
         """
 
+    /// What an Agent running in Sesh reads to search Transcripts and reach other Agents.
+    nonisolated static let skill = """
+        ---
+        name: sesh
+        description: You run inside Sesh. Use to search past agent conversations on this machine, or to list, read, message or start other agents.
+        ---
+        ~/.sesh/bin/sesh transcripts search 'words' --limit 10  # all agent transcripts here; JSON hits with path, agent, item
+        ~/.sesh/bin/sesh history --file PATH --agent AGENT --before ITEM --last 20  # what led up to a hit
+        ~/.sesh/bin/sesh entry --file PATH --agent AGENT ITEM  # one message in full
+        ~/.sesh/bin/sesh-mux agent list  # running agents: name, pane_id, agent_status, cwd, transcript path
+        ~/.sesh/bin/sesh-mux agent read NAME --lines 80  # its screen
+        ~/.sesh/bin/sesh-mux agent prompt NAME 'text' --wait  # send a message, wait until it is idle
+        ~/.sesh/bin/sesh-mux tab create --cwd DIR --label TEXT  # a new tab; then `agent start NAME --kind claude --pane PANE`
+        $SESH_MUX_PANE_ID is your own pane.
+        """
+
     /// Installs sesh-mux's hooks for each Agent configured on the machine that lacks them, and in
     /// each Claude account folder. Without them sesh-mux never learns a Claude or Codex session id,
-    /// and the helper cannot find its Transcript.
+    /// and the helper cannot find its Transcript. The skill is rewritten every time, so it follows the app.
     nonisolated static let integrations = """
+        skill() { mkdir -p "$1/sesh" && cat > "$1/sesh/SKILL.md" <<'EOF'
+        \(skill)
+        EOF
+        }
+        if [ -d ~/.codex ] || [ -d ~/.pi ]; then skill ~/.agents/skills; fi
+        find ~ -maxdepth 1 -type d \\( -name .claude -o -name '.claude-*' \\) | while read -r config; do
+            if [ -d "$config/projects" ]; then skill "$config/skills"; fi
+        done
         hooks=$(\(command) integration status 2>/dev/null)
         for agent in codex pi; do
             if [ -d ~/.$agent ] && printf '%s\\n' "$hooks" | grep -q "^$agent: not installed"; then
