@@ -630,6 +630,9 @@ pub enum Change {
     /// A final row that showed nowhere before: it lands after the final rows and above the
     /// provisional ones, or rewrites the row already holding `entry`, as after a restart.
     Land { id: String, entry: Option<String>, body: Value },
+    /// A Transcript entry the log lacks or lost, found by reading the Transcript again: it
+    /// goes back in its old row, or right after the entry `after`.
+    Restore { entry: String, body: Value, after: String },
 }
 
 /// One follower's rows in the Session log: the provisional ones shown now, under ids kept
