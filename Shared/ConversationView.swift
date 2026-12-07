@@ -26,6 +26,7 @@ struct ConversationView: View {
     /// changes to a date only when the day is part of it.
     @State private var today = Calendar.current.startOfDay(for: .now)
     @State private var height: CGFloat = 0
+    @State private var finding = false
 
     private var working: Bool { conversation.state == "working" }
     private static let rowSpacing: CGFloat = 14
@@ -54,6 +55,9 @@ struct ConversationView: View {
         .overlay(alignment: .bottom) { MoveToBottom(scroll: conversation.scroll, flavour: flavour) }
         .overlay(alignment: .bottomTrailing) { MyMessages(scroll: conversation.scroll, conversation: conversation, flavour: flavour) }
         .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if finding { FindBar(conversation: conversation, shown: $finding, active: !hidden) }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if let todo = conversation.todo?.items, !todo.isEmpty { TodoBar(items: todo) }
@@ -78,6 +82,11 @@ struct ConversationView: View {
         .safeAreaInset(edge: .top, spacing: 0) { status }
         #endif
         .toolbar {
+            #if os(iOS)
+            ToolbarItem(placement: .primaryAction) {
+                Button { finding = true } label: { Label("Find in Conversation", image: "search") }
+            }
+            #endif
             if conversation.agent == .claude, resume == nil {
                 if conversation.pane != nil {
                     ToolbarItem(placement: .primaryAction) { ModelButton(conversation: conversation) }
@@ -89,6 +98,9 @@ struct ConversationView: View {
         }
         .onAppear { conversation.shown() }
         .onDisappear { conversation.hidden() }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: .findInConversation)) { _ in if !hidden { finding = true } }
+        #endif
         .environment(\.openURL, links)
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             today = Calendar.current.startOfDay(for: .now)
@@ -131,9 +143,11 @@ struct ConversationView: View {
         RowView(row: row, conversation: conversation)
             .padding(Metric.tiny)
             .background(
-                conversation.focus.map(row.contains) == true ? flavour(.yellow).opacity(Self.focusTint) : .clear,
+                conversation.focus.map(row.contains) == true || conversation.found == row.id ? flavour(.yellow).opacity(Self.focusTint) : .clear,
                 in: .rect(cornerRadius: Metric.corner))
             .bookmarkable(row.entry, live: row.live, keep: confirmed(conversation.bookmark, "Bookmarked in the Journal"),
+                          marked: row.entry.map { conversation.bookmarked.contains($0.id) } ?? false,
+                          unkeep: confirmed(conversation.unbookmark, "Bookmark removed"),
                           copy: confirmed(conversation.copyLink, "Link copied"), column: row.prose ? Metric.proseColumn : nil,
                           text: row.text, copyText: { copyText($0) }, select: { selecting = $0 })
     }
@@ -155,6 +169,8 @@ struct ConversationView: View {
                 hasher.combine(entries.map { conversation.opened.contains(conversation.rowKey($0.id)) })
             }
             hasher.combine(conversation.focus.map(row.contains))
+            hasher.combine(conversation.found == row.id)
+            hasher.combine(row.entry.map { conversation.bookmarked.contains($0.id) })
             hasher.combine(today)
             hasher.combine(row.entries.contains { conversation.answered.contains($0.id) })
             items.append(item(row.id, hasher.finalize(), rowView(row)))
@@ -274,6 +290,9 @@ private struct Bookmarkable: ViewModifier {
     /// A live item, which the Transcript will hold soon: it takes the room its icons will need.
     let live: Bool
     let keep: ((SessionLog.Entry) -> Void)?
+    /// Whether a Journal Entry already bookmarks it, which shows its icon filled and always.
+    let marked: Bool
+    let unkeep: ((SessionLog.Entry) -> Void)?
     let copy: ((SessionLog.Entry) -> Void)?
     /// How wide a reply's text column is, so the icon sits at its corner, not the window's.
     let column: CGFloat?
@@ -283,10 +302,10 @@ private struct Bookmarkable: ViewModifier {
     let select: (String) -> Void
     @State private var hovered = false
     #if os(macOS)
-    private static let gutter: CGFloat = 48
+    private var gutter: CGFloat { 48 }
     #else
-    /// No hover on the phone, so no icons to make room for; the context menu has the actions.
-    private static let gutter: CGFloat = 0
+    /// No hover on the phone, so room only for a Bookmark's icon; the context menu has the actions.
+    private var gutter: CGFloat { marked ? 32 : 0 }
     #endif
     #if DEBUG
     /// `-bookmarks YES` shows every icon, for a snapshot of a window no pointer reaches.
@@ -305,7 +324,7 @@ private struct Bookmarkable: ViewModifier {
             #endif
         }
         if let entry, let keep {
-            Button("Bookmark in the Journal") { keep(entry) }
+            if marked, let unkeep { Button("Remove Bookmark") { unkeep(entry) } } else { Button("Bookmark in the Journal") { keep(entry) } }
             if let copy { Button("Copy Link") { copy(entry) } }
         }
     }
@@ -313,34 +332,36 @@ private struct Bookmarkable: ViewModifier {
     func body(content: Content) -> some View {
         if let entry, let keep {
             content
-                .padding(.trailing, Self.gutter)
+                .padding(.trailing, gutter)
                 .contextMenu { menu }
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        if hovered || Self.always {
-                            if let copy {
-                                icon("link", help: "Copy a link to this message", label: "Copy Link") { copy(entry) }
-                            }
+                        if hovered || Self.always, let copy {
+                            icon("link", help: "Copy a link to this message", label: "Copy Link") { copy(entry) }
+                        }
+                        if marked, let unkeep {
+                            icon("bookmark.fill", tint: .red, help: "Remove the Bookmark", label: "Remove Bookmark") { unkeep(entry) }
+                        } else if hovered || Self.always {
                             icon("bookmark", help: "Bookmark in the Journal", label: "Bookmark") { keep(entry) }
                         }
                     }
-                    .frame(maxWidth: column.map { $0 + Self.gutter } ?? .infinity)
+                    .frame(maxWidth: column.map { $0 + gutter } ?? .infinity)
                 }
                 // The whole row, not just its ink, so the pointer can travel to the icon.
                 .contentShape(.rect)
                 .onHover { hovered = $0 }
         } else if text?.isEmpty == false {
-            content.padding(.trailing, live && keep != nil ? Self.gutter : 0).contextMenu { menu }
+            content.padding(.trailing, live && keep != nil ? gutter : 0).contextMenu { menu }
         } else {
-            content.padding(.trailing, live && keep != nil ? Self.gutter : 0)
+            content.padding(.trailing, live && keep != nil ? gutter : 0)
         }
     }
 
-    private func icon(_ name: String, help: String, label: String, action: @escaping () -> Void) -> some View {
+    private func icon(_ name: String, tint: Catppuccin.Swatch = .overlay1, help: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name)
-                .foregroundStyle(flavour(.overlay1))
+                .foregroundStyle(flavour(tint))
                 .padding(Metric.tiny)
         }
         .buttonStyle(.plain)
@@ -350,12 +371,99 @@ private struct Bookmarkable: ViewModifier {
 }
 
 extension View {
-    fileprivate func bookmarkable(_ entry: SessionLog.Entry?, live: Bool, keep: ((SessionLog.Entry) -> Void)?,
-                                  copy: ((SessionLog.Entry) -> Void)?, column: CGFloat?, text: String?,
+    fileprivate func bookmarkable(_ entry: SessionLog.Entry?, live: Bool, keep: ((SessionLog.Entry) -> Void)?, marked: Bool,
+                                  unkeep: ((SessionLog.Entry) -> Void)?, copy: ((SessionLog.Entry) -> Void)?, column: CGFloat?, text: String?,
                                   copyText: @escaping (String) -> Void, select: @escaping (String) -> Void) -> some View {
-        modifier(Bookmarkable(entry: entry, live: live, keep: keep, copy: copy, column: column, text: text, copyText: copyText, select: select))
+        modifier(Bookmarkable(entry: entry, live: live, keep: keep, marked: marked, unkeep: unkeep, copy: copy, column: column, text: text,
+                              copyText: copyText, select: select))
     }
 }
+
+/// Find in one Conversation. Return and the up arrow go to the older match, loading earlier
+/// pages until one holds it; the down arrow goes to the newer one.
+private struct FindBar: View {
+    @Environment(\.flavour) private var flavour
+    @ObservedObject var conversation: Conversation
+    @Binding var shown: Bool
+    /// Whether the Mac's Find Next and Find Previous reach this bar, not another Tab's.
+    let active: Bool
+    @State private var query = ""
+    @State private var looking = false
+    @State private var note: String?
+    @FocusState private var focused: Bool
+    private static let pause = Duration.milliseconds(250)
+
+    var body: some View {
+        HStack(spacing: Metric.gap) {
+            Image.lucide("search", size: Metric.small).foregroundStyle(flavour(.overlay1))
+            TextField("Find in Conversation", text: $query)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .onSubmit { step(up: true) }
+                #if os(macOS)
+                .onExitCommand { close() }
+                #endif
+            if looking {
+                ProgressView().controlSize(.small)
+            } else if let note {
+                Text(note).foregroundStyle(flavour(.overlay1))
+            }
+            Button { step(up: true) } label: { Image.lucide("chevron-up", size: Metric.small) }.help("Older match")
+            Button { step(up: false) } label: { Image.lucide("chevron-down", size: Metric.small) }.help("Newer match")
+            Button { close() } label: { Image.lucide("x", size: Metric.small) }.help("Close Find")
+        }
+        .buttonStyle(.plain)
+        .font(.ui(Metric.note))
+        .foregroundStyle(flavour(.text))
+        .padding(.horizontal, Metric.wide)
+        .padding(.vertical, Metric.gap)
+        .background(flavour(.mantle))
+        .onAppear { focused = true }
+        // From the newest message up, once typing pauses.
+        .task(id: query) {
+            conversation.found = nil
+            note = nil
+            guard !query.isEmpty else { return }
+            try? await Task.sleep(for: Self.pause)
+            if !Task.isCancelled { step(up: true) }
+        }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: .findInConversation)) { note in
+            guard active, let action = note.object as? NSTextFinder.Action else { return }
+            switch action {
+            case .nextMatch: step(up: true)
+            case .previousMatch: step(up: false)
+            default: focused = true
+            }
+        }
+        #endif
+    }
+
+    private func step(up: Bool) {
+        guard !query.isEmpty, !looking else { return }
+        looking = true
+        let (asked, from) = (query, conversation.found)
+        Task {
+            let hit = await conversation.find(asked, from: from, up: up)
+            looking = false
+            guard asked == query else { return }
+            if let hit { conversation.found = hit }
+            note = hit != nil ? nil : from == nil ? "Not found" : up ? "No older match" : "No newer match"
+        }
+    }
+
+    private func close() {
+        conversation.found = nil
+        shown = false
+    }
+}
+
+#if os(macOS)
+extension Notification.Name {
+    /// The Mac's Find, Find Next or Find Previous, its NSTextFinder.Action the object, for the Conversation shown.
+    static let findInConversation = Notification.Name("findInConversation")
+}
+#endif
 
 /// One message on its own, where a long press selects words instead of opening a menu.
 private struct SelectSheet: View {

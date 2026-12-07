@@ -100,7 +100,9 @@ On the Mac a new Tab opens at once as a message box, with its kind, Agent, machi
 chosen under it. Behind it an unsent Agent session warms up, and starts again whenever a
 choice changes. The first message makes it an ordinary Agent session in the same Tab. Closing
 the Tab, choosing another kind, or quitting first takes the unsent session back, with the
-Worktree, branch and Workspaces its start made. No list shows an unsent session.
+Worktree, branch and Workspaces its start made. A quit keeps the Tab itself, its choices and
+what was written in it, and warms a new unsent session when the app opens again. No list
+shows an unsent session.
 _Avoid_: draft session, pending session
 
 **Life**:
@@ -272,7 +274,8 @@ winner until the user deletes it.
 A quick way to add an Entry that quotes one item of a Conversation, or a passage of it,
 and links to it. The Entry is ordinary afterwards, and the same link works in any Entry or
 Document. Following it opens that Agent session at that item, switching to its Task if it
-belongs to another.
+belongs to another. A bookmarked item shows a red bookmark in its Conversation; removing it
+deletes each Bookmark Entry the user has not edited since.
 
 ## Touch
 
