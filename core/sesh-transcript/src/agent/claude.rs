@@ -170,9 +170,11 @@ impl Parser {
                 let (parent, place) = (&line["parentUuid"], &line["turnPosition"]["promptIndex"]);
                 // A turn interrupted before its first reply is dropped, its prompt put back in
                 // the input box, and the next prompt takes its place: it follows the same line,
-                // or, since Claude 2.1.334, keeps the same number.
+                // or, since Claude 2.1.334, keeps the same number. Messages queued mid-turn are
+                // all taken at the next step under one number, and each stays.
                 if let Some((before, number, id)) = self.typed.take() {
-                    let replaces = (parent.is_string() && *parent == before) || (place.is_number() && *place == number);
+                    let queued = line["promptSource"] == "queued";
+                    let replaces = !queued && ((parent.is_string() && *parent == before) || (place.is_number() && *place == number));
                     if replaces && out.last().is_some_and(|last| last.id == id) {
                         out.pop();
                         self.dropped.push(id);
