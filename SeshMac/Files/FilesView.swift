@@ -118,7 +118,9 @@ struct FilesView: View {
             asking = Asking(goal: .rename(name), side: index, text: name)
         case .newFolder: asking = Asking(goal: .folder, side: index, text: "")
         case .newFile: asking = Asking(goal: .file, side: index, text: "")
-        case .delete: remove(picked, on: side, confirmed: false)
+        case .delete:
+            guard side.typed.isEmpty else { return side.typed = "" }
+            remove(picked, on: side, confirmed: false)
         case .goTo: asking = Asking(goal: .path, side: index, text: side.folder)
         case .follow:
             Task {
@@ -249,7 +251,6 @@ private struct SideView: View {
     var focused: FocusState<Int?>.Binding
     let index: Int
     let act: (FilesView.Action) -> Void
-    @State private var typed = ""
 
     var body: some View {
         let rows = side.shown(hidden: hidden)
@@ -307,21 +308,10 @@ private struct SideView: View {
         .focused(focused, equals: index)
         .onKeyPress(phases: .down) { press in key(press, rows: rows, proxy: proxy) }
         .onDeleteCommand { back(rows, proxy: proxy) }
-        .overlay(alignment: .bottomLeading) { if !typed.isEmpty { search(found: match(rows) != nil) } }
-        .task(id: typed) {
-            guard !typed.isEmpty, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
-            typed = ""
+        .task(id: side.typed) {
+            guard !side.typed.isEmpty, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+            side.typed = ""
         }
-    }
-
-    private func search(found: Bool) -> some View {
-        Label(typed, systemImage: "magnifyingglass")
-            .font(.ui(Metric.small))
-            .foregroundStyle(found ? flavour(.text) : flavour(.red))
-            .padding(.horizontal, Metric.pad)
-            .padding(.vertical, Metric.tiny)
-            .background(flavour(.surface0), in: RoundedRectangle(cornerRadius: Metric.corner))
-            .padding(Metric.gap)
     }
 
     private var header: some View {
@@ -360,6 +350,9 @@ private struct SideView: View {
         HStack {
             if let problem = side.problem {
                 Text(problem).foregroundStyle(flavour(.red)).lineLimit(2)
+            } else if !side.typed.isEmpty {
+                Label(side.typed, systemImage: "magnifyingglass")
+                    .foregroundStyle(match(side.shown(hidden: hidden)) == nil ? flavour(.red) : flavour(.text))
             } else {
                 Text(summary).foregroundStyle(flavour(.subtext0))
             }
@@ -406,7 +399,7 @@ private struct SideView: View {
         }
         guard plain || press.modifiers == .shift, let character = press.characters.first, !character.isWhitespace,
               character.isLetter || character.isNumber || character.isPunctuation else { return .ignored }
-        typed += String(character)
+        side.typed += String(character)
         jump(rows, proxy: proxy)
         return .handled
     }
@@ -426,15 +419,15 @@ private struct SideView: View {
     }
 
     private func match(_ rows: [FileEntry]) -> FileEntry? {
-        let lower = typed.lowercased()
+        let lower = side.typed.lowercased()
         return rows.first { $0.name.lowercased().hasPrefix(lower) }
     }
 
     /// Backspace takes back a typed character while a search shows, and otherwise goes up a folder.
     private func back(_ rows: [FileEntry], proxy: ScrollViewProxy) {
-        guard !typed.isEmpty else { return act(.up) }
-        typed.removeLast()
-        if !typed.isEmpty { jump(rows, proxy: proxy) }
+        guard !side.typed.isEmpty else { return act(.up) }
+        side.typed.removeLast()
+        if !side.typed.isEmpty { jump(rows, proxy: proxy) }
     }
 }
 
