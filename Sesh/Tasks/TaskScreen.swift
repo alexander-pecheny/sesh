@@ -154,11 +154,18 @@ private struct TabContent: View {
                                  ended: "Found on \(TaskActions.machine(machine).title), in no Task.")
                     .id(path)
             }
-        case .preview, .new: EmptyView()
+        case .new(let id):
+            if let new = library.newTabs[id] { NewAgentTabView(tab: new).id(id) }
+        case .preview: EmptyView()
         case .terminal(let terminal):
             if let record = vault.records[terminal], let pane = record.body.pane {
-                PaneTab(key: terminal, pane: pane, machine: TaskActions.machine(record.body.machine)) {
-                    library.close(.terminal(terminal), in: task, confirmed: true)
+                VStack(spacing: 0) {
+                    PaneTab(key: terminal, pane: pane, machine: TaskActions.machine(record.body.machine)) {
+                        library.close(.terminal(terminal), in: task, confirmed: true)
+                    }
+                    if let owner = vault.records[task], TaskActions.machines(for: owner, in: vault).count > 1 {
+                        TerminalBar(vault: vault, task: owner, terminal: record)
+                    }
                 }
                 .id(terminal)
             }
@@ -177,21 +184,9 @@ private struct SessionScreen: View {
     private var terminal: Bool { library.terminalFace.contains(id) }
 
     var body: some View {
-        Group {
-            if terminal, let session = vault.records[id], let pane = session.body.pane {
-                PaneTab(key: "session:" + id, pane: pane, machine: TaskActions.machine(session.body.machine)) {
-                    library.terminalFace.remove(id)
-                }
-            } else if let conversation, let session = vault.records[id] {
-                ConversationView(conversation: conversation, title: session.body.title ?? "Agent session", fresh: false,
-                                 resume: conversation.pane == nil && library.resumable(session) ? { await library.resume(session, as: $0) } : nil,
-                                 resuming: library.isResuming(session),
-                                 elsewhere: library.machines.filter { $0.alias != session.body.machine },
-                                 place: place(of: session))
-                    .id(ObjectIdentifier(conversation))
-            } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+        VStack(spacing: 0) {
+            content
+            if let session = vault.records[id] { SessionBar(vault: vault, session: session) }
         }
         .toolbar {
             if let session = vault.records[id], library.showsPane(session) {
@@ -205,6 +200,23 @@ private struct SessionScreen: View {
             }
         }
         .loadsConversation($conversation, of: id, in: vault, library: library)
+    }
+
+    @ViewBuilder private var content: some View {
+        if terminal, let session = vault.records[id], let pane = session.body.pane {
+            PaneTab(key: "session:" + id, pane: pane, machine: TaskActions.machine(session.body.machine)) {
+                library.terminalFace.remove(id)
+            }
+        } else if let conversation, let session = vault.records[id] {
+            ConversationView(conversation: conversation, title: session.body.title ?? "Agent session", fresh: false,
+                             resume: conversation.pane == nil && library.resumable(session) ? { await library.resume(session, as: $0) } : nil,
+                             resuming: library.isResuming(session),
+                             elsewhere: library.machines.filter { $0.alias != session.body.machine },
+                             place: place(of: session))
+                .id(ObjectIdentifier(conversation))
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     private func place(of session: Record) -> String? {

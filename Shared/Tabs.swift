@@ -54,8 +54,8 @@ enum TabItem: Hashable, Identifiable, Codable {
         case .terminal(let id): vault.records[id].map { $0.body.machine == nil } ?? false
         case .document(let id): vault.records[id].map { $0.body.machine == nil && $0.body.path != nil } ?? false
         case .found(let machine, _, _, _): machine == nil
-        case .preview, .new: true
-        case .journal, .session, .subagent: false
+        case .preview: true
+        case .journal, .session, .subagent, .new: false
         }
     }
 

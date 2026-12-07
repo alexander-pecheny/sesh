@@ -15,15 +15,17 @@ struct NewTabButton<Label: View>: View {
             .disabled(opening)
             #if os(macOS)
             .onReceive(NotificationCenter.default.publisher(for: .newTab)) { if $0.object as? String == task.id { new() } }
+            #endif
             .onReceive(NotificationCenter.default.publisher(for: .newTabSheet)) { if $0.object as? String == task.id { shown = .init() } }
             .contextMenu {
                 Button("Agent Session") { library.openNew(in: task.id) }
                 Button("Terminal") { openTerminal(on: TaskActions.lastMachine(for: task, in: vault, library: library) ?? .mac) }
+                #if os(macOS)
                 Button("Files") { library.openFiles(nil, on: nil, in: task.id) }
+                #endif
                 Divider()
                 Button("More Choices…") { shown = .init() }
             }
-            #endif
             .sheet(item: $shown) { shown in
                 NewTabSheet(vault: vault, task: task, shown: shown, failed: { self.shown = $0 }, terminal: openTerminal)
             }
@@ -32,13 +34,9 @@ struct NewTabButton<Label: View>: View {
             } message: { Text(problem ?? "") }
     }
 
-    /// On the Mac a new Tab opens at once, its choices under its message box; the phone asks first.
+    /// A new Tab opens at once, its choices under its message box.
     private func new() {
-        #if os(macOS)
         library.openNew(in: task.id)
-        #else
-        shown = .init()
-        #endif
     }
 
     private func openTerminal(on machine: Machine) {

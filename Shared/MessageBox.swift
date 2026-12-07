@@ -171,7 +171,7 @@ private struct Composer: View {
 }
 
 #if os(iOS)
-private struct UploadButton: View {
+struct UploadButton: View {
     @Environment(\.flavour) private var flavour
     @ObservedObject var link: HostLink
     let pick: () -> Void
