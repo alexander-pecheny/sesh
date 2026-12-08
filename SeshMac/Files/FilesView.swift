@@ -392,8 +392,9 @@ private struct SideView: View {
         case .delete where plain:
             back(rows, proxy: proxy)
             return .handled
-        case .escape where plain && !side.typed.isEmpty:
+        case .escape where plain && !(side.typed.isEmpty && side.selection.isEmpty):
             side.typed = ""
+            side.selection = []
             return .handled
         case .space where plain:
             if looking == nil { Task { await lookAt(rows) } } else { looking = nil }
