@@ -10,7 +10,7 @@ on one Machine: the Mac, a Host, or an iPhone or iPad the Mac can see. The terms
   only once the user edits it or presses ⌘Return.
 - Marta's keys, with Total Commander's F-keys as aliases: Tab switches Side, Return opens, ⌫
   goes up, F5 copies, F6 moves, ⇧F6 or ⌘R renames, F7 or ⌘⇧N makes a folder, F8 or ⌘⌫
-  deletes, Space or Insert marks, ⌘P picks the Machine, ⌘L edits the path, ⌘= sends the other
+  deletes, Space opens Quick Look, Insert marks, Shift-↑ and Shift-↓ select, ⌘P picks the Machine, ⌘L edits the path, ⌘= sends the other
   Side to this folder, ⌘⇧. shows hidden files, and typing jumps to a name.
 - On the Mac a folder path opens in the Task's Files Tab, making one if it has none. The phone
   keeps its folder Document.

@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 /// A Files Tab: two Sides, each a folder on a Machine, worked from the keyboard as in Marta,
@@ -251,6 +252,11 @@ private struct SideView: View {
     var focused: FocusState<Int?>.Binding
     let index: Int
     let act: (FilesView.Action) -> Void
+    /// The file Quick Look shows, while its panel is open.
+    @State private var looking: URL?
+    /// Where Shift and an arrow started selecting, and the row it reached.
+    @State private var anchor: String?
+    @State private var lead: String?
 
     var body: some View {
         let rows = side.shown(hidden: hidden)
@@ -308,6 +314,8 @@ private struct SideView: View {
         .focused(focused, equals: index)
         .onKeyPress(phases: .down) { press in key(press, rows: rows, proxy: proxy) }
         .onDeleteCommand { back(rows, proxy: proxy) }
+        .quickLookPreview($looking)
+        .onChange(of: side.selection) { if looking != nil { Task { await lookAt(rows) } } }
         .task(id: side.typed) {
             guard !side.typed.isEmpty, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
             side.typed = ""
@@ -385,7 +393,10 @@ private struct SideView: View {
             back(rows, proxy: proxy)
             return .handled
         case .space where plain:
-            mark(rows)
+            if looking == nil { Task { await lookAt(rows) } } else { looking = nil }
+            return .handled
+        case .upArrow where press.modifiers == .shift, .downArrow where press.modifiers == .shift:
+            extend(rows, by: press.key == .upArrow ? -1 : 1, proxy: proxy)
             return .handled
         default: break
         }
@@ -409,6 +420,36 @@ private struct SideView: View {
         let indices = rows.indices.filter { side.selection.contains(rows[$0].name) }
         guard let last = indices.max() else { if let first = rows.first { side.selection = [first.name] }; return }
         if last + 1 < rows.count { side.selection.insert(rows[last + 1].name) }
+    }
+
+    /// Shift and an arrow grow or shrink the selection from the row it started at, as in Finder.
+    private func extend(_ rows: [FileEntry], by step: Int, proxy: ScrollViewProxy) {
+        let names = rows.map(\.name)
+        if lead.map({ !side.selection.contains($0) }) ?? true || side.selection.count == 1 {
+            let picked = names.indices.filter { side.selection.contains(names[$0]) }
+            let start = step < 0 ? picked.first : picked.last
+            anchor = start.map { names[$0] } ?? names.first
+            lead = anchor
+        }
+        guard let from = anchor.flatMap(names.firstIndex), let at = lead.flatMap(names.firstIndex) else { return }
+        let to = min(max(at + step, 0), names.count - 1)
+        lead = names[to]
+        side.selection = Set(names[min(from, to)...max(from, to)])
+        proxy.scrollTo(names[to])
+    }
+
+    /// Shows the selected file in the system's Quick Look panel, copying it here first from
+    /// another Machine; one too large to copy unasked opens in the Preview, which asks.
+    private func lookAt(_ rows: [FileEntry]) async {
+        guard let entry = rows.first(where: { side.selection.contains($0.name) }) else { return }
+        let path = side.path(of: entry.name)
+        if side.files === MacFiles.shared { return looking = URL(filePath: FilePaths.bare(path)) }
+        guard !entry.folder, entry.size ?? 0 <= DocumentText.askAbove else { return act(.open) }
+        do {
+            looking = try await PreviewCache.copy(of: path, on: side.machine ?? "", from: side.files, entry: entry)
+        } catch {
+            side.fail(error)
+        }
     }
 
     /// Typing a name moves to the first row that starts with what was typed, until 1.5 seconds pass without a key.

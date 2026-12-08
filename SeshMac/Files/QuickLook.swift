@@ -24,18 +24,11 @@ extension DocumentText {
             let size = entry?.size ?? 0
             if size > Self.askAbove, !confirmed { return large = size }
             large = nil
-            let key = "\(machine.alias ?? "")\n\(path)\n\(size)\n\(entry?.modified?.timeIntervalSince1970 ?? 0)"
-            let folder = PreviewCache.folder.appending(path: SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
-            let target = folder.appending(path: FilePaths.name(path))
-            if FileManager.default.fileExists(atPath: target.path) { return copy = target }
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             fetching = 0
             defer { fetching = nil }
-            let partial = folder.appending(path: ".partial")
-            try await files.read(path, into: partial) { [weak self] done in self?.fetching = size > 0 ? Double(done) / Double(size) : nil }
-            try FileManager.default.moveItem(at: partial, to: target)
-            copy = target
-            PreviewCache.trim()
+            copy = try await PreviewCache.copy(of: path, on: machine.alias ?? "", from: files, entry: entry) { [weak self] done in
+                self?.fetching = size > 0 ? Double(done) / Double(size) : nil
+            }
         } catch {
             unreachable = error.localizedDescription
         }
@@ -48,6 +41,21 @@ enum PreviewCache {
     static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appending(path: Bundle.main.bundleIdentifier ?? "Sesh").appending(path: "previews")
     private static let cap: Int64 = 2 << 30
+
+    /// The file's copy here, fetched unless one of the same size and time is kept already.
+    static func copy(of path: String, on machine: String, from files: FileSystem, entry: FileEntry?,
+                     progress: @escaping (Int64) -> Void = { _ in }) async throws -> URL {
+        let key = "\(machine)\n\(path)\n\(entry?.size ?? 0)\n\(entry?.modified?.timeIntervalSince1970 ?? 0)"
+        let folder = folder.appending(path: SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
+        let target = folder.appending(path: FilePaths.name(path))
+        if FileManager.default.fileExists(atPath: target.path) { return target }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let partial = folder.appending(path: ".partial")
+        try await files.read(path, into: partial, progress: progress)
+        try FileManager.default.moveItem(at: partial, to: target)
+        trim()
+        return target
+    }
 
     /// Drops the oldest copies once all of them pass the cap.
     static func trim() {
