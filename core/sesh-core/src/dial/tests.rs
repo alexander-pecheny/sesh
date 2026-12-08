@@ -9,6 +9,14 @@ use crate::session::Prompt;
 use crate::ssh_config::{Algorithms, Family, Key, Strict};
 
 #[test]
+fn a_kex_list_of_its_own_keeps_the_markers_that_ask_for_rsa_sha2_and_strict_kex() {
+    let mut host = host(22, PathBuf::new(), Proxy::Direct);
+    host.algorithms.kex = Some("curve25519-sha256".into());
+    let names: Vec<String> = client_config(&host).unwrap().preferred.kex.iter().map(Named::name).collect();
+    assert_eq!(names, ["curve25519-sha256", "ext-info-c", "kex-strict-c-v00@openssh.com"]);
+}
+
+#[test]
 fn algorithm_lists_append_remove_and_put_first() {
     let defaults = own(&[&mac::HMAC_SHA256, &mac::HMAC_SHA512]);
     let known = own(mac::ALL_MAC_ALGORITHMS);

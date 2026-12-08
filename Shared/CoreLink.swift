@@ -39,6 +39,11 @@ class CoreLink: ObservableObject, Identifiable {
     private var linking: [CheckedContinuation<Bool, Never>] = []
     private(set) var linked = false
     private var paused = false
+    /// After a dial that never got in, the next waits, longer each time: every command dials, and
+    /// a Host that refuses a key penalises the address that keeps trying, ssh(1) included.
+    private var nextDial = ContinuousClock.now
+    private var wait = CoreLink.firstWait
+    private static let firstWait = Duration.seconds(2)
 
     /// `dial` opens the connection with the callbacks and userdata it is handed.
     init(title: String, dial: @escaping (sesh_callbacks_t, UnsafeMutableRawPointer) -> OpaquePointer?) {
@@ -192,7 +197,10 @@ class CoreLink: ObservableObject, Identifiable {
     func up() async -> String? {
         guard !paused else { return "not connected" }
         if !linked {
-            if handle == nil { connect() }
+            if handle == nil {
+                guard ContinuousClock.now >= nextDial else { return message.isEmpty ? "not connected" : message }
+                connect()
+            }
             guard await withCheckedContinuation({ linking.append($0) }) else { return message.isEmpty ? "not connected" : message }
         }
         return nil
@@ -236,6 +244,10 @@ class CoreLink: ObservableObject, Identifiable {
     // MARK: From the core
 
     private func fail(_ problem: String) {
+        if stage != .ready {
+            nextDial = .now + wait
+            wait = min(wait * 2, .seconds(60))
+        }
         stage = .failed
         message = problem
         drop(problem)
@@ -269,6 +281,7 @@ class CoreLink: ObservableObject, Identifiable {
         case SESH_STATE_CONNECTED.rawValue:
             stage = .ready
             linked = true
+            wait = Self.firstWait
             let pending = linking
             linking = []
             pending.forEach { $0.resume(returning: true) }
