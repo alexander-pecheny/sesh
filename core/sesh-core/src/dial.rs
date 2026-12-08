@@ -329,8 +329,16 @@ fn client_config(host: &Host) -> Result<client::Config, String> {
     .iter()
     .filter_map(|name| Algorithm::new(name).ok())
     .collect();
+    // A KexAlgorithms list replaces the defaults, but not the client's markers: without ext-info-c
+    // the server never offers rsa-sha2-*, and an RSA key signs with SHA-1, which OpenSSH refuses.
+    let mut kexes = choose("KexAlgorithms", algorithms.kex.as_deref(), &defaults.kex, &own(kex::ALL_KEX_ALGORITHMS))?;
+    for marker in [kex::EXTENSION_SUPPORT_AS_CLIENT, kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT] {
+        if !kexes.contains(&marker) {
+            kexes.push(marker);
+        }
+    }
     let preferred = Preferred {
-        kex: choose("KexAlgorithms", algorithms.kex.as_deref(), &defaults.kex, &own(kex::ALL_KEX_ALGORITHMS))?.into(),
+        kex: kexes.into(),
         key: choose("HostKeyAlgorithms", algorithms.host_key.as_deref(), &defaults.key, &all_keys)?.into(),
         cipher: choose("Ciphers", algorithms.ciphers.as_deref(), &defaults.cipher, &own(cipher::ALL_CIPHERS))?.into(),
         mac: choose("MACs", algorithms.macs.as_deref(), &defaults.mac, &own(mac::ALL_MAC_ALGORITHMS))?.into(),
