@@ -1,5 +1,6 @@
 import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A Files Tab: two Sides, each a folder on a Machine, worked from the keyboard as in Marta,
 /// with Total Commander's F-keys as well.
@@ -27,7 +28,8 @@ struct FilesView: View {
             ForEach(model.sides.indices, id: \.self) { index in
                 if index > 0 { Divider() }
                 SideView(side: model.sides[index], hidden: hidden, active: model.focus == index, machines: machines,
-                         focused: $focused, index: index, act: { act($0, on: index) })
+                         focused: $focused, index: index, act: { act($0, on: index) },
+                         drop: { drop($0, from: $1, on: index) })
             }
         }
         .task {
@@ -143,6 +145,20 @@ struct FilesView: View {
         }
     }
 
+    /// Files dropped on a Side go into its folder: moved on the same Machine, and on the Mac on the
+    /// same disk, copied otherwise, as Finder does; Option copies and Command moves.
+    private func drop(_ paths: [String], from machine: String?, on index: Int) {
+        let target = model.sides[index]
+        guard !paths.isEmpty, machine != target.machine || paths.contains(where: { FilePaths.parent($0) != target.folder }) else { return }
+        let keys = NSEvent.modifierFlags
+        let volume = { (path: String) in
+            (try? URL(filePath: FilePaths.bare(path)).resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+        }
+        let near = machine == target.machine && (machine != nil || volume(paths[0]).map { $0 == volume(target.folder) } == true)
+        let move = keys.contains(.command) || near && !keys.contains(.option)
+        transfer(paths, from: FileSideModel(FileSide(machine: machine, path: "")), to: target, move: move)
+    }
+
     private func remove(_ paths: [String], on side: FileSideModel, confirmed: Bool) {
         guard !paths.isEmpty, side.files.writable(side.folder) else { return }
         guard confirmed else { return deleting = paths }
@@ -220,6 +236,12 @@ enum FilesSource {
     }
 }
 
+/// What a Side drags, so a drop on the other Side needs no copy through the Mac.
+@MainActor
+enum FilesDrag {
+    static var current: (machine: String?, paths: [String])?
+}
+
 /// The files ⌘C picked, for ⌘V on a Side to copy; their paths go on the pasteboard as text too.
 @MainActor
 enum FilesClipboard {
@@ -252,6 +274,7 @@ private struct SideView: View {
     var focused: FocusState<Int?>.Binding
     let index: Int
     let act: (FilesView.Action) -> Void
+    let drop: (_ paths: [String], _ machine: String?) -> Void
     /// The file Quick Look shows, while its panel is open.
     @State private var looking: URL?
     /// Where Shift and an arrow started selecting, and the row it reached.
@@ -274,7 +297,7 @@ private struct SideView: View {
     }
 
     private func list(_ rows: [FileEntry], proxy: ScrollViewProxy) -> some View {
-        Table(rows, selection: $side.selection, sortOrder: $side.order) {
+        Table(of: FileEntry.self, selection: $side.selection, sortOrder: $side.order) {
             TableColumn("Name", value: \.name, comparator: .localizedStandard) { entry in
                 Label { Text(entry.name).lineLimit(1).truncationMode(.middle) } icon: {
                     Image(systemName: entry.folder ? "folder.fill" : "doc").foregroundStyle(entry.folder ? flavour(.blue) : flavour(.subtext0))
@@ -291,7 +314,10 @@ private struct SideView: View {
                     .monospacedDigit().foregroundStyle(flavour(.subtext0))
             }
             .width(150)
+        } rows: {
+            ForEach(rows) { entry in TableRow(entry).itemProvider { provider(entry) } }
         }
+        .onDrop(of: [.item], isTargeted: nil) { dropped($0) }
         .contextMenu(forSelectionType: String.self) { names in
             if !names.isEmpty {
                 Button("Open") { act(.open) }
@@ -424,6 +450,56 @@ private struct SideView: View {
         let indices = rows.indices.filter { side.selection.contains(rows[$0].name) }
         guard let last = indices.max() else { if let first = rows.first { side.selection = [first.name] }; return }
         if last + 1 < rows.count { side.selection.insert(rows[last + 1].name) }
+    }
+
+    /// A row dragged out: a Mac file as itself, for Finder to copy or move as its own; another
+    /// Machine's fetched through a Transfer when the drop asks for it.
+    private func provider(_ entry: FileEntry) -> NSItemProvider {
+        let names = side.selection.contains(entry.name) ? side.selection : [entry.name]
+        FilesDrag.current = (side.machine, names.sorted().map(side.path(of:)))
+        let path = side.path(of: entry.name)
+        let provider: NSItemProvider
+        if side.files === MacFiles.shared {
+            provider = NSItemProvider(contentsOf: URL(filePath: FilePaths.bare(path))) ?? NSItemProvider()
+        } else {
+            provider = NSItemProvider()
+            let type = entry.folder ? UTType.folder : UTType(filenameExtension: (entry.name as NSString).pathExtension) ?? .data
+            let (files, title) = (side.files, side.title)
+            provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { done in
+                Task { @MainActor in
+                    let folder = FileManager.default.temporaryDirectory.appending(path: "Sesh drags/\(UUID().uuidString)")
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    Transfers.shared.start([path], from: files, named: title, into: folder.path, on: MacFiles.shared, named: "This Mac", move: false) {
+                        let fetched = folder.appending(path: entry.name)
+                        let found = FileManager.default.fileExists(atPath: fetched.path)
+                        done(found ? fetched : nil, false, found ? nil : CocoaError(.fileReadUnknown))
+                    }
+                }
+                return nil
+            }
+        }
+        provider.suggestedName = entry.name
+        return provider
+    }
+
+    /// The other Side's rows by their paths; files from Finder or another app by their URLs.
+    private func dropped(_ providers: [NSItemProvider]) -> Bool {
+        if let drag = FilesDrag.current, Set(drag.paths.map(FilePaths.name)) == Set(providers.compactMap(\.suggestedName)) {
+            FilesDrag.current = nil
+            drop(drag.paths, drag.machine)
+            return true
+        }
+        let files = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !files.isEmpty else { return false }
+        Task {
+            var paths: [String] = []
+            for file in files {
+                let url = await withCheckedContinuation { done in _ = file.loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url) } }
+                if let url { paths.append(url.hasDirectoryPath ? url.path + "/" : url.path) }
+            }
+            drop(paths, nil)
+        }
+        return true
     }
 
     /// Shift and an arrow grow or shrink the selection from the row it started at, as in Finder.
