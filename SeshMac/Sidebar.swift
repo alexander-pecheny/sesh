@@ -16,6 +16,8 @@ struct Sidebar: View {
     @State private var picked: Set<String>?
     /// The Task last clicked in Select mode, where a Shift-click's span starts.
     @State private var anchor: String?
+    /// A folder or Task the ⌘K bar went to, lit up for a moment.
+    @State private var revealed: String?
 
     struct Closing: Identifiable {
         let id = UUID()
@@ -40,13 +42,27 @@ struct Sidebar: View {
     }
 
     var body: some View {
-        List(selection: selection) {
-            ForEach(library.vaults) { vault in
-                VaultSection(vault: vault, naming: $naming, configuring: $configuring, moving: $moving)
+        ScrollViewReader { proxy in
+            List(selection: selection) {
+                ForEach(library.vaults) { vault in
+                    VaultSection(vault: vault, naming: $naming, configuring: $configuring, moving: $moving)
+                }
+                UnfiledSection(title: "On this Mac", items: library.unfiled[""] ?? [])
             }
-            UnfiledSection(title: "On this Mac", items: library.unfiled[""] ?? [])
+            .onReceive(NotificationCenter.default.publisher(for: .reveal)) { note in
+                guard let id = note.object as? String else { return }
+                revealed = id
+                Task {
+                    // The folders it sits in unfold first.
+                    try? await Task.sleep(for: .milliseconds(100))
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    if revealed == id { withAnimation { revealed = nil } }
+                }
+            }
         }
         .listStyle(.sidebar)
+        .environment(\.revealed, revealed)
         .environment(\.taskOrder, order)
         .environment(\.picked, picked)
         .onExitCommand { picked = nil }
@@ -258,9 +274,9 @@ private struct Children: View {
     var body: some View {
         ForEach(library.children(of: parent, in: vault, order: order)) { record in
             if record.kind == .folder {
-                FolderRow(vault: vault, folder: record, naming: $naming)
+                FolderRow(vault: vault, folder: record, naming: $naming).id(record.id)
             } else {
-                TaskRow(vault: vault, task: record, naming: $naming).tag(record.id)
+                TaskRow(vault: vault, task: record, naming: $naming).tag(record.id).id(record.id)
             }
         }
 
@@ -272,6 +288,7 @@ private struct FolderRow: View {
     let folder: Record
     @Binding var naming: Sidebar.Naming?
     @AppStorage private var open: Bool
+    @Environment(\.revealed) private var revealed
 
     init(vault: Vault, folder: Record, naming: Binding<Sidebar.Naming?>) {
         self.vault = vault
@@ -285,6 +302,8 @@ private struct FolderRow: View {
             Children(vault: vault, parent: folder.id, naming: $naming)
         } label: {
             Label(folder.body.title ?? "Folder", systemImage: "folder")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(revealed == folder.id ? Color.accentColor.opacity(0.3) : .clear, in: .rect(cornerRadius: Metric.tiny))
                 // A folder only holds Tasks; work happens in a Task.
                 .selectionDisabled()
                 .draggable(folder.id)
@@ -514,4 +533,5 @@ extension EnvironmentValues {
     @Entry var closeTask: (Vault, Record) -> Void = { _, _ in }
     /// The Tasks picked in the sidebar's Select mode, nil outside it.
     @Entry var picked: Set<String>? = nil
+    @Entry var revealed: String? = nil
 }
