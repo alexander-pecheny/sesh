@@ -17,6 +17,8 @@ each taking the parts it needs:
   where a placed Transcript goes and which fields name its folder and session.
 - The keys that answer its permission and question menus, and the screen rules sesh-mux uses to
   tell whether it is working, idle or blocked.
+- How its model menu opens and reads, and whether a model is picked by a key on the menu or by a
+  command that names it.
 - For an Agent without hooks, the file its process writes naming the session it holds. sesh-mux
   reads that file once a second.
 

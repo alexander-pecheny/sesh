@@ -31,3 +31,14 @@ menu = "Esc to cancel · Tab to amend"
 [questions]
 menu = "Enter to select ·"
 submit = "Submit answers"
+
+[models]
+open = "/model"
+menu = "Select model"
+end = "Enter to"
+cursor = "❯"
+current = "✔"
+numbered = true
+# On the menu's row, `s` keeps the pick to this session; Enter would make it the default.
+key = "s"
+picked = "for this session only"

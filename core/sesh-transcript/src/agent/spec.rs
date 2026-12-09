@@ -31,6 +31,7 @@ pub struct Spec {
     pub transcript: Files,
     pub permissions: Option<Permissions>,
     pub questions: Option<Questions>,
+    pub models: Option<Models>,
     /// The folder of the file this came from; a plugin's path is taken from there.
     #[serde(skip)]
     pub dir: Option<PathBuf>,
@@ -99,6 +100,24 @@ pub struct Permissions {
 pub struct Questions {
     pub menu: String,
     pub submit: String,
+}
+
+/// The Agent's model menu: what opens it, the lines just above and below its rows, and how a
+/// pick is made, either by a key on the menu's row or by a command naming the model.
+#[derive(Debug, Deserialize)]
+pub struct Models {
+    pub open: String,
+    pub menu: String,
+    pub end: String,
+    pub cursor: String,
+    pub current: String,
+    /// Only rows that start with a number, as `1.`, are models.
+    #[serde(default)]
+    pub numbered: bool,
+    pub key: Option<String>,
+    pub command: Option<String>,
+    /// What the screen shows once the pick is made; `{label}` stands for the model.
+    pub picked: String,
 }
 
 impl Files {

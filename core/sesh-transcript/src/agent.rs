@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-pub use spec::{errors, specs, Spec};
+pub use spec::{errors, specs, Models, Spec};
 
 use crate::{Background, Entry, Ids};
 

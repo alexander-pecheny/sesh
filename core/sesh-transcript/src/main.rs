@@ -144,16 +144,20 @@ fn login(args: &[String]) -> Exit {
     }
 }
 
-/// The models Claude in `pane` offers, as JSON; with `--pick`, switches it to one for this
-/// session only.
+/// The models the Agent in `pane` offers, as JSON; with `--pick`, switches it to one.
 fn model(args: &[String]) -> Exit {
-    match args {
-        [pane] => act::models(&mut Mux, pane).map(|models| {
+    let (pane, pick) = match args {
+        [pane] => (pane, None),
+        [pane, flag, label] if flag == "--pick" => (pane, Some(label)),
+        _ => return usage(),
+    };
+    let (_, agent) = agent_pane(&Target::Pane(pane))?;
+    match pick {
+        None => act::models(&mut Mux, pane, agent).map(|models| {
             println!("{}", serde_json::to_string(&models).unwrap_or_default());
             0
         }),
-        [pane, flag, label] if flag == "--pick" => act::pick_model(&mut Mux, pane, label).map(|()| 0),
-        _ => usage(),
+        Some(label) => act::pick_model(&mut Mux, pane, agent, label).map(|()| 0),
     }
 }
 
