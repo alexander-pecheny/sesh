@@ -484,20 +484,24 @@ pub(crate) fn question(tag: &str, at: &Value, input: &Value) -> Entry {
         .into_iter()
         .flatten()
         .map(|question| {
-            serde_json::json!({
+            let options = question["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let mut out = serde_json::json!({
                 "question": question["question"],
                 "header": question["header"],
                 "multi": question["multiSelect"] == true,
-                "options": question["options"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+                "options": options
+                    .iter()
                     .map(|option| serde_json::json!({
                         "label": option["label"],
                         "description": option["description"],
                     }))
                     .collect::<Vec<_>>(),
-            })
+            });
+            // Only when set, so the ids of questions without previews stay as they were.
+            if options.iter().any(|option| option["preview"].is_string()) {
+                out["preview"] = true.into();
+            }
+            out
         })
         .collect();
     let summary = crate::first_line(

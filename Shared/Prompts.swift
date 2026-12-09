@@ -34,10 +34,12 @@ struct QuestionCard: View {
                         ForEach(question.options, id: \.label) { option in
                             choice(option, multi: question.multi == true, in: index)
                         }
-                        TextField("Something else", text: Binding(get: { typed[index, default: ""] }, set: { type($0, multi: question.multi == true, in: index) }))
-                            .font(.ui(Metric.label))
-                            .padding(Metric.pad)
-                            .background(flavour(.base), in: .rect(cornerRadius: Metric.corner))
+                        if question.preview != true {
+                            TextField("Something else", text: Binding(get: { typed[index, default: ""] }, set: { type($0, multi: question.multi == true, in: index) }))
+                                .font(.ui(Metric.label))
+                                .padding(Metric.pad)
+                                .background(flavour(.base), in: .rect(cornerRadius: Metric.corner))
+                        }
                     }
                 }
             }
