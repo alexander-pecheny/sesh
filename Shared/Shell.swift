@@ -10,6 +10,8 @@ struct Agent: Hashable, Identifiable, Decodable {
     /// Shell lines that print `out <name>` when the Agent is not logged in, and how to log in.
     let loggedIn: String?
     let login: String?
+    /// Whether Sesh can read and switch the Agent's models on its model menu.
+    let switchesModels: Bool
     private let start: Start
     private let resume: [String]
     private let idLength: Int?
@@ -24,7 +26,7 @@ struct Agent: Hashable, Identifiable, Decodable {
     private struct Files: Decodable { let id_length: Int? }
 
     private enum Keys: String, CodingKey {
-        case name, title, install, logged_in, login, start, resume, transcript
+        case name, title, install, logged_in, login, start, resume, transcript, models
     }
 
     init(from decoder: Decoder) throws {
@@ -34,6 +36,7 @@ struct Agent: Hashable, Identifiable, Decodable {
         install = try file.decodeIfPresent(String.self, forKey: .install)
         loggedIn = try file.decodeIfPresent(String.self, forKey: .logged_in)
         login = try file.decodeIfPresent(String.self, forKey: .login)
+        switchesModels = file.contains(.models)
         start = try file.decodeIfPresent(Start.self, forKey: .start) ?? Start()
         resume = try file.decodeIfPresent(Resume.self, forKey: .resume)?.args ?? []
         idLength = try file.decodeIfPresent(Files.self, forKey: .transcript)?.id_length

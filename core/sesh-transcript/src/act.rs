@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::agent::{transcript_path, Agent};
+use crate::agent::{transcript_path, Agent, Models};
 use crate::follower::{Input, Source};
 use crate::screen::Login;
 use crate::Transcript;
@@ -240,7 +240,7 @@ pub fn login(source: &mut dyn Source, pane: &str, code: &str) -> Result<()> {
     }
 }
 
-/// A model Claude's `/model` menu offers: its label, the note beside it, and whether this
+/// A model an Agent's model menu offers: its label, the note beside it, and whether this
 /// session uses it.
 #[derive(serde::Serialize, Debug, PartialEq)]
 pub struct Model {
@@ -249,90 +249,101 @@ pub struct Model {
     pub current: bool,
 }
 
-const MODEL_MENU: &str = "Select model";
-/// The menu's own word for a pick that leaves the default alone.
-const SESSION_ONLY: &str = "for this session only";
-
-/// The models on Claude's `/model` menu, and the row its cursor is on.
-fn model_menu(screen: &str) -> Option<(Vec<Model>, usize)> {
-    let rows = screen.lines().skip_while(|line| !line.contains(MODEL_MENU)).skip(1);
+/// The models on the Agent's model menu, and the row its cursor is on.
+fn model_menu(screen: &str, menu: &Models) -> Option<(Vec<Model>, usize)> {
+    let rows = screen.lines().skip_while(|line| !line.contains(&menu.menu)).skip(1);
     let (mut models, mut cursor) = (Vec::new(), None);
-    for line in rows.take_while(|line| !line.contains("Enter to")) {
+    for line in rows.take_while(|line| !line.contains(&menu.end)) {
         let line = line.trim_start();
-        let (at, line) = match line.strip_prefix('❯') {
+        let (at, line) = match line.strip_prefix(&menu.cursor) {
             Some(rest) => (true, rest.trim_start()),
             None => (false, line),
         };
-        let Some((number, rest)) = line.split_once(". ") else { continue };
-        if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        let current = line.contains(&menu.current);
+        let line = line.replace(&menu.current, "");
+        let line = match line.trim_start().split_once(". ") {
+            Some((number, rest)) if number.bytes().all(|byte| byte.is_ascii_digit()) && !number.is_empty() => rest,
+            _ if menu.numbered => continue,
+            _ => line.trim_start(),
+        };
+        let (label, note) = line.trim().split_once("  ").unwrap_or((line.trim(), ""));
+        // A trailing mark says the row opens more choices.
+        let label = label.trim().trim_end_matches(&menu.cursor).trim();
+        if label.is_empty() {
             continue;
         }
-        let rest = rest.trim();
-        let end = [rest.find("  "), rest.find(" ✔")].into_iter().flatten().min().unwrap_or(rest.len());
         if at {
             cursor = Some(models.len());
         }
-        models.push(Model {
-            label: rest[..end].trim().to_string(),
-            note: rest[end..].replace('✔', "").trim().to_string(),
-            current: rest.contains('✔'),
-        });
+        models.push(Model { label: label.into(), note: note.trim().into(), current });
     }
     Some((models, cursor?)).filter(|(models, _)| !models.is_empty())
 }
 
-/// Opens Claude's `/model` menu and reads it.
-fn open_models(source: &mut dyn Source, pane: &str) -> Result<(Vec<Model>, usize)> {
-    source.input(pane, &Input::Text("/model".into()))?;
+fn models_of(agent: Agent) -> Result<&'static Models> {
+    agent.spec().models.as_ref().ok_or_else(|| format!("{} has no model menu Sesh knows", agent.name()))
+}
+
+/// Opens the Agent's model menu and reads it.
+fn open_models(source: &mut dyn Source, pane: &str, menu: &Models) -> Result<(Vec<Model>, usize)> {
+    source.input(pane, &Input::Text(menu.open.clone()))?;
     std::thread::sleep(KEY_PAUSE);
     source.input(pane, &key("enter"))?;
     let deadline = Instant::now() + MENU_TIMEOUT;
     loop {
         std::thread::sleep(KEY_PAUSE);
-        if let Some(menu) = model_menu(&source.read(pane, false)?) {
-            return Ok(menu);
+        if let Some(read) = model_menu(&source.read(pane, false)?, menu) {
+            return Ok(read);
         }
         if Instant::now() > deadline {
-            return Err(format!("Claude in pane {pane} did not show its models"));
+            return Err(format!("the Agent in pane {pane} did not show its models"));
         }
     }
 }
 
-/// The models Claude in `pane` can switch to; the menu is closed again after reading them.
-pub fn models(source: &mut dyn Source, pane: &str) -> Result<Vec<Model>> {
-    let (models, _) = open_models(source, pane)?;
+/// The models the Agent in `pane` can switch to; the menu is closed again after reading them.
+pub fn models(source: &mut dyn Source, pane: &str, agent: Agent) -> Result<Vec<Model>> {
+    let (models, _) = open_models(source, pane, models_of(agent)?)?;
     source.input(pane, &key("esc"))?;
     Ok(models)
 }
 
-/// Switches Claude in `pane` to the model labelled `label` for this session only: `s` on the
-/// menu, where Enter, like `/model NAME`, would also make it the default for new sessions.
-pub fn pick_model(source: &mut dyn Source, pane: &str, label: &str) -> Result<()> {
-    let (models, mut cursor) = open_models(source, pane)?;
-    let Some(target) = models.iter().position(|model| model.label == label) else {
-        source.input(pane, &key("esc"))?;
-        return Err(format!("Claude offers no model called {label:?}"));
-    };
+/// Switches the Agent in `pane` to the model labelled `label`: by a command that names it, or
+/// by the menu's own key on its row, which for Claude keeps the pick to this session.
+pub fn pick_model(source: &mut dyn Source, pane: &str, agent: Agent, label: &str) -> Result<()> {
+    let menu = models_of(agent)?;
     let deadline = Instant::now() + MENU_TIMEOUT;
-    while cursor != target {
-        source.input(pane, &key(if cursor < target { "down" } else { "up" }))?;
+    if let Some(command) = &menu.command {
+        source.input(pane, &Input::Text(command.replace("{label}", label)))?;
         std::thread::sleep(KEY_PAUSE);
-        let screen = source.read(pane, false)?;
-        cursor = model_menu(&screen).map(|(_, at)| at).ok_or("the model menu closed")?;
-        if Instant::now() > deadline {
+        source.input(pane, &key("enter"))?;
+    } else {
+        let (models, mut cursor) = open_models(source, pane, menu)?;
+        let Some(target) = models.iter().position(|model| model.label == label) else {
             source.input(pane, &key("esc"))?;
-            return Err(format!("could not reach {label:?} on the model menu"));
+            return Err(format!("{} offers no model called {label:?}", agent.name()));
+        };
+        while cursor != target {
+            source.input(pane, &key(if cursor < target { "down" } else { "up" }))?;
+            std::thread::sleep(KEY_PAUSE);
+            let screen = source.read(pane, false)?;
+            cursor = model_menu(&screen, menu).map(|(_, at)| at).ok_or("the model menu closed")?;
+            if Instant::now() > deadline {
+                source.input(pane, &key("esc"))?;
+                return Err(format!("could not reach {label:?} on the model menu"));
+            }
         }
+        source.input(pane, &menu.key.clone().map_or_else(|| key("enter"), Input::Text))?;
     }
-    source.input(pane, &Input::Text("s".into()))?;
+    let picked = menu.picked.replace("{label}", label);
     loop {
         std::thread::sleep(KEY_PAUSE);
         let screen = source.read(pane, false)?;
-        if screen.contains(SESSION_ONLY) && model_menu(&screen).is_none() {
+        if screen.contains(&picked) && model_menu(&screen, menu).is_none() {
             return Ok(());
         }
         if Instant::now() > deadline + MENU_TIMEOUT {
-            return Err(format!("Claude did not confirm the switch to {label}"));
+            return Err(format!("{} did not confirm the switch to {label}", agent.name()));
         }
     }
 }
@@ -466,23 +477,24 @@ mod tests {
 
     #[test]
     fn the_model_menu_reads_as_its_models_and_cursor() {
-        let (models, cursor) = model_menu(MODEL_SCREEN).unwrap();
+        let menu = models_of(Agent::named("claude").unwrap()).unwrap();
+        let (models, cursor) = model_menu(MODEL_SCREEN, menu).unwrap();
         assert_eq!(cursor, 0);
         assert_eq!(models.iter().map(|model| model.label.as_str()).collect::<Vec<_>>(), ["Default (recommended)", "Opus 5.5", "Fable 5.2", "Sonnet 5.5"]);
         assert_eq!(models[0], Model { label: "Default (recommended)".into(), note: "Fable 5.2".into(), current: true });
         assert_eq!(models[3].note, "Most efficient for simpler tasks");
-        assert!(model_menu("❯ 1. Yes\n  2. No").is_none(), "another menu is not the model menu");
+        assert!(model_menu("❯ 1. Yes\n  2. No", menu).is_none(), "another menu is not the model menu");
     }
 
     /// Claude's model menu: down and up move its cursor, `s` closes it with the pick for this
     /// session only.
-    struct Models {
+    struct ClaudeMenu {
         open: bool,
         cursor: usize,
         inputs: Vec<String>,
     }
 
-    impl Source for Models {
+    impl Source for ClaudeMenu {
         fn panes(&mut self) -> Result<Vec<Value>> {
             Ok(Vec::new())
         }
@@ -516,12 +528,37 @@ mod tests {
 
     #[test]
     fn a_model_is_picked_for_this_session_only() {
-        let mut source = Models { open: false, cursor: 0, inputs: Vec::new() };
-        pick_model(&mut source, "w1", "Sonnet 5.5").unwrap();
+        let claude = Agent::named("claude").unwrap();
+        let mut source = ClaudeMenu { open: false, cursor: 0, inputs: Vec::new() };
+        pick_model(&mut source, "w1", claude, "Sonnet 5.5").unwrap();
         assert_eq!(source.inputs, ["/model", "enter", "down", "down", "down", "s"]);
-        let mut source = Models { open: false, cursor: 0, inputs: Vec::new() };
-        assert!(pick_model(&mut source, "w1", "GPT").is_err());
+        let mut source = ClaudeMenu { open: false, cursor: 0, inputs: Vec::new() };
+        assert!(pick_model(&mut source, "w1", claude, "GPT").is_err());
         assert_eq!(source.inputs.last().map(String::as_str), Some("esc"));
+    }
+
+    #[test]
+    fn a_menu_without_numbers_marks_its_current_model_and_its_submenus() {
+        let menu: Models = toml::from_str(
+            r#"open = "/model"
+menu = "Model  Search:"
+end = "Esc closes"
+cursor = "›"
+current = "●"
+command = "/model {label}"
+picked = "New tasks use {label}""#,
+        )
+        .unwrap();
+        let screen = "  Model  Search:
+  ›   Astra 6                  Newest model. Uses more credits.
+    ● Neon 4                   Powered by Neon 4
+      Opus 5.5 ›               For complex tasks.
+  ↑↓ choose · Enter selects · Esc closes";
+        let (models, cursor) = model_menu(screen, &menu).unwrap();
+        assert_eq!(cursor, 0);
+        assert_eq!(models[0], Model { label: "Astra 6".into(), note: "Newest model. Uses more credits.".into(), current: false });
+        assert!(models[1].current);
+        assert_eq!(models[2].label, "Opus 5.5");
     }
 
     fn answers(json: &str) -> Vec<Answer> {

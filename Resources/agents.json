@@ -5,6 +5,16 @@
     ],
     "hooks": true,
     "install": "curl -fsSL https://claude.ai/install.sh | bash",
+    "models": {
+      "current": "✔",
+      "cursor": "❯",
+      "end": "Enter to",
+      "key": "s",
+      "menu": "Select model",
+      "numbered": true,
+      "open": "/model",
+      "picked": "for this session only"
+    },
     "name": "claude",
     "permissions": {
       "allow": "1",

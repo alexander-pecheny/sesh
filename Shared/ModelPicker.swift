@@ -7,7 +7,7 @@ struct ModelButton: View {
 
     var body: some View {
         Button { open = true } label: { Label("Model", image: "sparkles") }
-            .help(conversation.state == "working" ? "Switch the model once Claude is done" : "Switch the model for this session")
+            .help(conversation.state == "working" ? "Switch the model once \(conversation.agent?.title ?? "the Agent") is done" : "Switch the model for this session")
             .disabled(conversation.state == "working")
             .popover(isPresented: $open) {
                 ModelPicker(conversation: conversation) { open = false }
