@@ -36,31 +36,36 @@ struct SearchView: View {
     #endif
 
     private func open(_ hit: Hit) {
+        library.open(hit)
+        search.query = ""
+    }
+}
+
+extension Library {
+    func open(_ hit: Hit) {
         if hit.kind == "found" { return openFound(hit) }
-        guard let task = hit.task, let vault = library.vaults.first(where: { $0.name == hit.vault }) else { return }
+        guard let task = hit.task, let vault = vaults.first(where: { $0.name == hit.vault }) else { return }
         switch hit.kind {
         case "transcript":
             if let session = hit.session, let url = Library.link(vault: vault.name, session: session, item: hit.item ?? "") {
-                _ = library.follow(url)
+                _ = follow(url)
             }
-        case "document": library.open(.document(hit.id), in: task)
-        case "session": library.open(.session(hit.id), in: task)
-        default: library.open(.journal, in: task)
+        case "document": open(.document(hit.id), in: task)
+        case "session": open(.session(hit.id), in: task)
+        default: open(.journal, in: task)
         }
-        search.query = ""
     }
 
     /// A found Transcript opens read-only in the Task on screen, else in its Vault's Scratchpad.
     private func openFound(_ hit: Hit) {
         guard let path = hit.path, let agent = hit.agent else { return }
-        let scratchpad = library.vaults.first { $0.name == hit.vault }?.all(.task).first(where: \.scratchpad)
-        guard let task = library.selection ?? scratchpad?.id else { return }
-        library.open(.found(machine: hit.machine, path: path, agent: agent, title: hit.title ?? "Agent session"), in: task)
-        search.query = ""
+        let scratchpad = vaults.first { $0.name == hit.vault }?.all(.task).first(where: \.scratchpad)
+        guard let task = selection ?? scratchpad?.id else { return }
+        open(.found(machine: hit.machine, path: path, agent: agent, title: hit.title ?? "Agent session"), in: task)
     }
 }
 
-private struct HitRow: View {
+struct HitRow: View {
     @EnvironmentObject private var library: Library
     let hit: Hit
 

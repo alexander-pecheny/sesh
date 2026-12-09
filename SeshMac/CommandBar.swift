@@ -1,0 +1,134 @@
+import SwiftUI
+
+/// ⌘K: folders and Tasks by title as soon as a key is typed, then what Search Everything finds.
+struct CommandBar: View {
+    @EnvironmentObject private var library: Library
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var search = Search()
+    @State private var chosen = 0
+    @FocusState private var focused: Bool
+    /// What the bar opens with, for a debug launch to show it filled.
+    var typed = ""
+
+    enum Row: Identifiable {
+        case record(Vault, Record)
+        case hit(Hit)
+
+        var id: String {
+            switch self {
+            case .record(_, let record): record.id
+            case .hit(let hit): "hit:\(hit.kind):\(hit.id)"
+            }
+        }
+    }
+
+    var body: some View {
+        let rows = rows
+        VStack(spacing: 0) {
+            HStack(spacing: Metric.gap) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Go to a Task or folder, or search everything", text: $search.query)
+                    .textFieldStyle(.plain)
+                    .font(.ui(Metric.title))
+                    .focused($focused)
+                    .onSubmit { if rows.indices.contains(chosen) { open(rows[chosen]) } }
+                    .onKeyPress(.downArrow) { move(1, in: rows) }
+                    .onKeyPress(.upArrow) { move(-1, in: rows) }
+                    .onExitCommand { dismiss() }
+                if search.searching { ProgressView().controlSize(.small) }
+            }
+            .padding(Metric.pad)
+            if !rows.isEmpty {
+                Divider()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                label(row)
+                                    .padding(.horizontal, Metric.pad)
+                                    .padding(.vertical, Metric.tiny)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(index == chosen ? Color.accentColor.opacity(0.2) : .clear)
+                                    .contentShape(.rect)
+                                    .onTapGesture { open(row) }
+                                    .id(row.id)
+                            }
+                        }
+                    }
+                    .onChange(of: chosen) { if rows.indices.contains(chosen) { proxy.scrollTo(rows[chosen].id) } }
+                }
+            }
+        }
+        .frame(width: 600)
+        .frame(maxHeight: 460)
+        .onAppear {
+            search.library = library
+            search.query = typed
+            focused = true
+        }
+        .onChange(of: search.query) { chosen = 0 }
+    }
+
+    @ViewBuilder private func label(_ row: Row) -> some View {
+        switch row {
+        case .record(let vault, let record):
+            HStack(spacing: Metric.gap) {
+                Image(systemName: icon(record)).foregroundStyle(.secondary).frame(width: Metric.wide)
+                Text(record.body.title ?? "Untitled").lineLimit(1)
+                Spacer()
+                Text(place(of: record, in: vault)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+            }
+            .padding(.vertical, Metric.tiny)
+        case .hit(let hit): HitRow(hit: hit)
+        }
+    }
+
+    private func icon(_ record: Record) -> String {
+        if record.kind == .folder { return "folder" }
+        if record.scratchpad { return "square.and.pencil" }
+        return record.body.archived == true ? "archivebox" : "checklist"
+    }
+
+    /// The Vault and folders a record sits in.
+    private func place(of record: Record, in vault: Vault) -> String {
+        let folders = sequence(first: record) { $0.body.parent.flatMap { vault.records[$0] } }.dropFirst()
+        return ([vault.name] + folders.reversed().map { $0.body.title ?? "Folder" }).joined(separator: " › ")
+    }
+
+    /// Folders and Tasks whose titles hold every typed word, open Tasks first and closed ones last,
+    /// then the search hits that are not one of them.
+    private var rows: [Row] {
+        let words = search.query.split(separator: " ")
+        guard !words.isEmpty else { return [] }
+        let records = library.vaults.flatMap { vault in
+            (vault.all(.task) + vault.all(.folder))
+                .filter { record in words.allSatisfy { (record.body.title ?? "").localizedCaseInsensitiveContains($0) } }
+                .map { (vault, $0) }
+        }
+        .sorted { (rank($0.1), $0.1.body.title ?? "") < (rank($1.1), $1.1.body.title ?? "") }
+        let shown = Set(records.map(\.1.id))
+        return records.map { Row.record($0, $1) } + search.hits.filter { !(shown.contains($0.id) && $0.kind == "task") }.map(Row.hit)
+    }
+
+    private func rank(_ record: Record) -> Int {
+        record.kind == .folder ? 1 : record.body.archived == true ? 2 : 0
+    }
+
+    private func move(_ step: Int, in rows: [Row]) -> KeyPress.Result {
+        guard !rows.isEmpty else { return .ignored }
+        chosen = min(max(chosen + step, 0), rows.count - 1)
+        return .handled
+    }
+
+    /// A Task opens, and a folder unfolds in the sidebar with the folders around it.
+    private func open(_ row: Row) {
+        switch row {
+        case .record(let vault, let record):
+            let folders = sequence(first: record) { $0.body.parent.flatMap { vault.records[$0] } }.filter { $0.kind == .folder }
+            for key in ["open." + vault.name] + folders.map({ "open." + $0.id }) { UserDefaults.standard.set(true, forKey: key) }
+            if record.kind == .task { library.selection = record.id }
+        case .hit(let hit): library.open(hit)
+        }
+        dismiss()
+    }
+}

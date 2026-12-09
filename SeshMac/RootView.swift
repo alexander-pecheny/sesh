@@ -6,6 +6,7 @@ struct RootView: View {
     @StateObject private var search = Search()
     @FocusState private var searching: Bool
     @ObservedObject private var asking = Asking.shared
+    @State private var commanding = false
 
     var body: some View {
         NavigationSplitView {
@@ -27,6 +28,8 @@ struct RootView: View {
         .toolbar { ToolbarItem(placement: .primaryAction) { TransfersButton() } }
         .onSubmit(of: .search) { search.openFirst = true }
         .onReceive(NotificationCenter.default.publisher(for: .searchAll)) { _ in searching = true }
+        .onReceive(NotificationCenter.default.publisher(for: .commandBar)) { _ in commanding = true }
+        .sheet(isPresented: $commanding) { CommandBar().environmentObject(library) }
         // A Task picked in the sidebar is what the user wants to see, not the results.
         .onChange(of: library.selection) { if library.selection != nil { search.query = "" } }
         .onAppear { search.library = library }
