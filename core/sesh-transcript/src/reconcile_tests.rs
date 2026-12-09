@@ -360,3 +360,23 @@ fn a_message_claude_holds_stays_handed_on_a_screen_missing_its_send_now_line() {
     live.see(screen("\n⏺ plum"), now);
     assert_eq!(live.messages[0].state, SHOWN, "Claude answered below it");
 }
+
+#[test]
+fn a_session_read_again_by_a_new_reader_drops_its_rows_and_starts_afresh() {
+    let dir = std::env::temp_dir().join(format!("sesh-retire-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = Log::open(&dir.join("sessions.db")).unwrap();
+    let entry = |id: &str, kind, text: &str| Event::Entry { entry: Entry { id: id.into(), ..said(kind, text) }, replaces: None };
+    let mut writer = Writer::new("p1", &log).unwrap();
+    writer.apply(&log, &[entry("old.0", "user", "Feed the walrus"), entry("old.1", "thinking", "Fed")], None).unwrap();
+    let before = log.head().unwrap();
+    log.retire("p1", Some("2")).unwrap();
+    let gone: Vec<bool> = log.items_since("p1", before).unwrap().iter().map(|row| row["gone"] == true).collect();
+    let mut writer = Writer::new("p1", &log).unwrap();
+    writer.apply(&log, &[entry("new.0", "user", "Feed the walrus"), entry("new.1", "text", "Fed")], None).unwrap();
+    let rows: Vec<String> = log.last("p1", usize::MAX).unwrap().iter().map(|row| row["entry"]["id"].as_str().unwrap().into()).collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(gone, [true, true]);
+    assert_eq!((writer.reader(), writer.cursor()), (Some("2"), None));
+    assert_eq!(rows, ["new.0", "new.1"]);
+}

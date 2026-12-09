@@ -202,6 +202,14 @@ impl Machine {
                 self.sessions.remove(key);
                 self.log.forget(key)?;
             }
+            let reader = agent.reader();
+            if self.sessions.get(key).is_some_and(|followed| followed.writer.reader() != reader.as_deref()) {
+                self.sessions.remove(key);
+            }
+            let logged = || Ok::<_, String>(self.log.session(key)?.and_then(|summary| summary["reader"].as_str().map(str::to_string)));
+            if !self.sessions.contains_key(key) && logged()? != reader {
+                self.log.retire(key, reader.as_deref())?;
+            }
             if let Some(followed) = self.sessions.get_mut(key) {
                 followed.seen = now;
                 followed.follower.tick(pane, now)?;

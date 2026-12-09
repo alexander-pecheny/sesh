@@ -119,6 +119,17 @@ impl Log {
         Ok(())
     }
 
+    /// Marks every item of `session` gone, for its Transcript to be read again from the start by
+    /// `reader`, a program that may read it differently.
+    pub fn retire(&self, key: &str, reader: Option<&str>) -> Result<()> {
+        let seq = self.next()?;
+        self.db.execute("UPDATE items SET gone = 1, seq = ?2 WHERE session = ?1 AND gone = 0", params![key, seq]).map_err(sql)?;
+        let mut summary = self.session(key)?.unwrap_or_else(|| json!({"permissions": []}));
+        summary.as_object_mut().map(|summary| summary.remove("cursor"));
+        summary["reader"] = reader.into();
+        self.put_session(key, &summary)
+    }
+
     /// Every session whose summary changed after `seq`, as `session` lines.
     pub fn sessions_since(&self, seq: i64) -> Result<Vec<Value>> {
         let mut query = self
@@ -409,6 +420,11 @@ impl Writer {
     /// The name sesh-mux gave the session's Agent.
     pub fn name(&self) -> Option<&str> {
         self.summary["name"].as_str()
+    }
+
+    /// The copy of the Agent's plugin that read the Transcript, as `Agent::reader` names it.
+    pub fn reader(&self) -> Option<&str> {
+        self.summary["reader"].as_str()
     }
 
     /// The helper that last read the whole Transcript against the log.
