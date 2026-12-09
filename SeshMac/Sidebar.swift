@@ -16,6 +16,8 @@ struct Sidebar: View {
     @State private var picked: Set<String>?
     /// The Task last clicked in Select mode, where a Shift-click's span starts.
     @State private var anchor: String?
+    /// What was typed into the sidebar, which then shows only what matches it.
+    @State private var filter = ""
 
     struct Closing: Identifiable {
         let id = UUID()
@@ -49,7 +51,10 @@ struct Sidebar: View {
         .listStyle(.sidebar)
         .environment(\.taskOrder, order)
         .environment(\.picked, picked)
-        .onExitCommand { picked = nil }
+        .environment(\.filter, filter)
+        .environment(\.matches, matches)
+        .onExitCommand { if filter.isEmpty { picked = nil } else { filter = "" } }
+        .onKeyPress(phases: .down, action: type)
         .onHover { inside in
             leaving?.cancel()
             if inside {
@@ -73,6 +78,11 @@ struct Sidebar: View {
                     Spacer()
                     Button("Cancel") { self.picked = nil }
                     Button("Close…", action: closePicked).disabled(picked.isEmpty)
+                } else if !filter.isEmpty {
+                    Label(filter, systemImage: "magnifyingglass")
+                        .foregroundStyle(matches?.isEmpty == true && unfiledMatch == false ? .red : .primary)
+                    Spacer()
+                    Button { filter = "" } label: { Image(systemName: "xmark.circle.fill") }.help("Show Everything")
                 } else {
                     Button { adding = true } label: { Label("Add Vault", systemImage: "plus") }
                     Spacer()
@@ -95,6 +105,7 @@ struct Sidebar: View {
         .sheet(item: $moving) { MoveVaultSheet(vault: $0) }
         .environment(\.closeTask) { closing = Closing(items: [.init(vault: $0, task: $1)]) }
         .onDeleteCommand {
+            guard filter.isEmpty else { filter.removeLast(); return }
             if picked != nil { return closePicked() }
             guard let id = library.selection, let vault = library.vault(of: id), let task = vault.records[id],
                   task.kind == .task, task.body.archived != true, !task.scratchpad else { return }
@@ -128,6 +139,28 @@ struct Sidebar: View {
         }
     }
 
+    /// The folders and Tasks of every Vault that match the filter, nil when nothing is typed.
+    private var matches: Set<String>? {
+        filter.isEmpty ? nil : library.vaults.reduce(into: []) { $0.formUnion(Tree.matching(filter, in: $1)) }
+    }
+
+    private var unfiledMatch: Bool {
+        library.unfiled.values.joined().contains { $0.name.localizedCaseInsensitiveContains(filter) }
+    }
+
+    /// Letters typed into the sidebar filter it, as in Files; Backspace takes them back.
+    private func type(_ press: KeyPress) -> KeyPress.Result {
+        guard press.modifiers.subtracting([.shift, .function, .numericPad]).isEmpty else { return .ignored }
+        if press.key == .delete, !filter.isEmpty {
+            filter.removeLast()
+            return .handled
+        }
+        guard let character = press.characters.first, character.isLetter || character.isNumber || character.isPunctuation
+                || (character == " " && !filter.isEmpty) else { return .ignored }
+        filter += String(character)
+        return .handled
+    }
+
     /// The pickable Tasks the sidebar shows from one to the other, both included.
     private func span(from start: String, to end: String) -> [String] {
         let ranks = order.isEmpty ? library.order() : order
@@ -138,6 +171,7 @@ struct Sidebar: View {
 
     /// Whether no folded Vault or folder hides the Task.
     private func shown(_ id: String) -> Bool {
+        if let matches { return matches.contains(id) }
         guard let vault = library.vault(of: id) else { return false }
         var parent = vault.records[id]?.body.parent
         var keys = ["open." + vault.name]
@@ -185,6 +219,7 @@ private struct VaultSection: View {
     @Binding var configuring: Vault?
     @Binding var moving: Vault?
     @AppStorage private var open: Bool
+    @Environment(\.matches) private var matches
 
     init(vault: Vault, naming: Binding<Sidebar.Naming?>, configuring: Binding<Vault?>, moving: Binding<Vault?>) {
         self.vault = vault
@@ -195,10 +230,14 @@ private struct VaultSection: View {
     }
 
     var body: some View {
-        // The sidebar's own fold shows its chevron only on hover; this one always shows.
+        if matches.map({ vault.records.keys.contains(where: $0.contains) }) ?? true { section }
+    }
+
+    // The sidebar's own fold shows its chevron only on hover; this one always shows.
+    private var section: some View {
         Section {
-            if open {
-                if let scratchpad = vault.records[vault.scratchpad] {
+            if open || matches != nil {
+                if let scratchpad = vault.records[vault.scratchpad], matches?.contains(scratchpad.id) ?? true {
                     TaskRow(vault: vault, task: scratchpad, naming: $naming).tag(scratchpad.id)
                 }
                 Children(vault: vault, parent: nil, naming: $naming)
@@ -254,9 +293,10 @@ private struct Children: View {
     let parent: String?
     @Binding var naming: Sidebar.Naming?
     @Environment(\.taskOrder) private var order
+    @Environment(\.matches) private var matches
 
     var body: some View {
-        ForEach(library.children(of: parent, in: vault, order: order)) { record in
+        ForEach(library.children(of: parent, in: vault, order: order).filter { matches?.contains($0.id) ?? true }) { record in
             if record.kind == .folder {
                 FolderRow(vault: vault, folder: record, naming: $naming)
             } else {
@@ -272,6 +312,7 @@ private struct FolderRow: View {
     let folder: Record
     @Binding var naming: Sidebar.Naming?
     @AppStorage private var open: Bool
+    @Environment(\.matches) private var matches
 
     init(vault: Vault, folder: Record, naming: Binding<Sidebar.Naming?>) {
         self.vault = vault
@@ -281,7 +322,7 @@ private struct FolderRow: View {
     }
 
     var body: some View {
-        DisclosureGroup(isExpanded: $open) {
+        DisclosureGroup(isExpanded: matches == nil ? $open : .constant(true)) {
             Children(vault: vault, parent: folder.id, naming: $naming)
         } label: {
             Label(folder.body.title ?? "Folder", systemImage: "folder")
@@ -433,9 +474,10 @@ private struct AddVault: View {
 private struct UnfiledSection: View {
     let title: String
     let items: [Library.Unfiled]
+    @Environment(\.filter) private var filter
 
     var body: some View {
-        if !items.isEmpty {
+        if items.contains(where: { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }) {
             Section(title) { UnfiledGroup(items: items) }
         }
     }
@@ -444,10 +486,12 @@ private struct UnfiledSection: View {
 private struct UnfiledGroup: View {
     let items: [Library.Unfiled]
     @State private var open = false
+    @Environment(\.filter) private var filter
 
     var body: some View {
+        let items = filter.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(filter) }
         if !items.isEmpty {
-            DisclosureGroup(isExpanded: $open) {
+            DisclosureGroup(isExpanded: filter.isEmpty ? $open : .constant(true)) {
                 ForEach(items) { UnfiledRow(item: $0) }
             } label: {
                 Label("Unfiled (\(items.count))", systemImage: "tray").foregroundStyle(.secondary)
@@ -480,11 +524,12 @@ private struct ArchiveGroup: View {
     @ObservedObject var vault: Vault
     @Binding var naming: Sidebar.Naming?
     @State private var open = false
+    @Environment(\.matches) private var matches
 
     var body: some View {
-        let archived = Tree.archived(in: vault)
+        let archived = Tree.archived(in: vault).filter { matches?.contains($0.id) ?? true }
         if !archived.isEmpty {
-            DisclosureGroup(isExpanded: $open) {
+            DisclosureGroup(isExpanded: matches == nil ? $open : .constant(true)) {
                 ForEach(archived) { TaskRow(vault: vault, task: $0, naming: $naming).tag($0.id) }
             } label: {
                 Label("Archive (\(archived.count))", systemImage: "archivebox").foregroundStyle(.secondary)
@@ -514,4 +559,8 @@ extension EnvironmentValues {
     @Entry var closeTask: (Vault, Record) -> Void = { _, _ in }
     /// The Tasks picked in the sidebar's Select mode, nil outside it.
     @Entry var picked: Set<String>? = nil
+    /// What was typed to filter the sidebar, empty when nothing was.
+    @Entry var filter = ""
+    /// The folders and Tasks that match it, nil when nothing was typed.
+    @Entry var matches: Set<String>? = nil
 }
