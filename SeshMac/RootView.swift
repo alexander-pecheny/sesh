@@ -29,7 +29,15 @@ struct RootView: View {
         .onSubmit(of: .search) { search.openFirst = true }
         .onReceive(NotificationCenter.default.publisher(for: .searchAll)) { _ in searching = true }
         .onReceive(NotificationCenter.default.publisher(for: .commandBar)) { _ in commanding = true }
-        .sheet(isPresented: $commanding) { CommandBar().environmentObject(library) }
+        // Pinned near the top, as in Raycast, so the field stays put while the list below it grows and shrinks.
+        .overlay(alignment: .top) {
+            if commanding {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.15).ignoresSafeArea().onTapGesture { commanding = false }
+                    CommandBar { commanding = false }.padding(.top, Metric.control * 2)
+                }
+            }
+        }
         // A Task picked in the sidebar is what the user wants to see, not the results.
         .onChange(of: library.selection) { if library.selection != nil { search.query = "" } }
         .onAppear { search.library = library }
