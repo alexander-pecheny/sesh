@@ -211,7 +211,11 @@ private struct PaneView: View {
 
     var body: some View {
         Group {
-            if let surface { Ghostty.Terminal(view: surface).id(ObjectIdentifier(surface)) } else { ProgressView() }
+            if let surface = surface ?? library.terminals.surfaces[key] {
+                Ghostty.Terminal(view: surface).id(ObjectIdentifier(surface))
+            } else {
+                ProgressView()
+            }
         }
         .task(id: attempt) {
             surface = await library.surface(for: key, pane: pane, on: machine, gone: gone)

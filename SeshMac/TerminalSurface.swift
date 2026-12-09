@@ -193,7 +193,9 @@ extension Ghostty {
         }
 
         private func resize() {
-            guard let surface else { return }
+            // SwiftUI puts a returning view in the window before sizing it, and a remote screen
+            // told of that sliver would redraw for it.
+            guard let surface, window != nil, bounds.width >= 1, bounds.height >= 1 else { return }
             let scale = window?.backingScaleFactor ?? 2
             let pixels = convertToBacking(bounds.size)
             ghostty_surface_set_content_scale(surface, scale, scale)
