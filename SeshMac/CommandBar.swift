@@ -3,12 +3,12 @@ import SwiftUI
 /// ⌘K: folders and Tasks by title as soon as a key is typed, then what Search Everything finds.
 struct CommandBar: View {
     @EnvironmentObject private var library: Library
-    @Environment(\.dismiss) private var dismiss
     @StateObject private var search = Search()
     @State private var chosen = 0
     @FocusState private var focused: Bool
     /// What the bar opens with, for a debug launch to show it filled.
     var typed = ""
+    var close: () -> Void = {}
 
     enum Row: Identifiable {
         case record(Vault, Record)
@@ -34,7 +34,7 @@ struct CommandBar: View {
                     .onSubmit { if rows.indices.contains(chosen) { open(rows[chosen]) } }
                     .onKeyPress(.downArrow) { move(1, in: rows) }
                     .onKeyPress(.upArrow) { move(-1, in: rows) }
-                    .onExitCommand { dismiss() }
+                    .onExitCommand(perform: close)
                 if search.searching { ProgressView().controlSize(.small) }
             }
             .padding(Metric.pad)
@@ -60,11 +60,15 @@ struct CommandBar: View {
             }
         }
         .frame(width: 600)
-        .frame(maxHeight: 460)
+        .frame(maxHeight: 460, alignment: .top)
+        .background(.regularMaterial, in: .rect(cornerRadius: Metric.corner))
+        .overlay { RoundedRectangle(cornerRadius: Metric.corner).strokeBorder(.separator) }
+        .shadow(radius: Metric.wide)
         .onAppear {
             search.library = library
             search.query = typed
-            focused = true
+            // The terminal holds the keyboard until the field is on screen.
+            Task { focused = true }
         }
         .onChange(of: search.query) { chosen = 0 }
     }
@@ -130,6 +134,6 @@ struct CommandBar: View {
             NotificationCenter.default.post(name: .reveal, object: record.id)
         case .hit(let hit): library.open(hit)
         }
-        dismiss()
+        close()
     }
 }
