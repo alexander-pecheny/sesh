@@ -13,6 +13,7 @@
 use std::collections::hash_map::Entry::{Occupied, Vacant};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -25,6 +26,7 @@ use crate::{Entry, Ids};
 
 struct Child {
     process: std::process::Child,
+    stamp: Option<String>,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
 }
@@ -40,13 +42,19 @@ static CHILDREN: Mutex<Option<HashMap<Agent, Child>>> = Mutex::new(None);
 static STREAMS: AtomicU64 = AtomicU64::new(1);
 
 /// Sends `message` to the Agent's program, started if it is not running, and returns its answer.
-/// A program that fails is dropped and started afresh next time, having lost its streams.
+/// A program that fails or was replaced on disk is dropped and started afresh, having lost its
+/// streams.
 fn ask(agent: Agent, message: &Value, answer: bool) -> Option<Value> {
     let mut children = CHILDREN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let children = children.get_or_insert_with(HashMap::new);
+    let stamp = stamp(agent);
     let child = match children.entry(agent) {
-        Occupied(child) => child.into_mut(),
-        Vacant(slot) => slot.insert(start(agent)?),
+        Occupied(child) if child.get().stamp == stamp => child.into_mut(),
+        Occupied(mut child) => {
+            *child.get_mut() = start(agent, stamp)?;
+            child.into_mut()
+        }
+        Vacant(slot) => slot.insert(start(agent, stamp)?),
     };
     let reply = talk(child, message, answer);
     if reply.is_err() {
@@ -68,17 +76,31 @@ fn talk(child: &mut Child, message: &Value, answer: bool) -> std::io::Result<Opt
     Ok(serde_json::from_str(&line).ok())
 }
 
-fn start(agent: Agent) -> Option<Child> {
+fn program(agent: Agent) -> Option<(PathBuf, &'static [String])> {
     let spec = agent.spec();
     let (program, args) = spec.plugin.as_deref()?.split_first()?;
     let program = match (&spec.dir, program.contains('/')) {
         (Some(dir), true) => dir.join(program),
         _ => program.into(),
     };
+    Some((program, args))
+}
+
+/// Which copy of the Agent's program is on disk: its change time and size, for a program named
+/// by path. A Transcript read by another copy is read again (see `Transcript::new`).
+pub(crate) fn stamp(agent: Agent) -> Option<String> {
+    let (program, _) = program(agent)?;
+    let meta = std::fs::metadata(program.is_absolute().then_some(program)?).ok()?;
+    let changed = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("{changed}-{}", meta.len()))
+}
+
+fn start(agent: Agent, stamp: Option<String>) -> Option<Child> {
+    let (program, args) = program(agent)?;
     let mut process = Command::new(program).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let stdin = process.stdin.take()?;
     let stdout = BufReader::new(process.stdout.take()?);
-    Some(Child { process, stdin, stdout })
+    Some(Child { process, stamp, stdin, stdout })
 }
 
 pub(super) fn menu(agent: Agent, screen: &str) -> Option<Menu> {

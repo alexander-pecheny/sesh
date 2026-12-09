@@ -254,7 +254,7 @@ impl Transcript {
         let path: PathBuf = path.into();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         Self {
-            tag: format!("{:08x}", fnv1a(name.as_bytes())),
+            tag: format!("{:08x}", fnv1a(format!("{name}{}", agent.reader().unwrap_or_default()).as_bytes())),
             parser: agent.parser(&path),
             path,
             offset: 0,

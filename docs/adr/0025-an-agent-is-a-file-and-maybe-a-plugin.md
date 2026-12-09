@@ -33,4 +33,7 @@ Agents at once and a process for each would double their number. The helper send
 object per line, each tagged with the Transcript stream it belongs to, and the plugin answers each
 with one line: the entries a Transcript line makes, or the menu a screen shows. JSON lines cost
 tens of microseconds a line against a 100 ms poll, and any language can speak them. A plugin that
-dies is started again and has lost its streams.
+dies is started again and has lost its streams. A plugin replaced on disk is started again too, and
+because the new copy may read Transcripts differently, the helper marks every row it logged for
+that Agent gone and reads each Transcript again under new entry ids. A plugin can be updated by
+moving a new copy into place, without restarting the helper or the Agents.

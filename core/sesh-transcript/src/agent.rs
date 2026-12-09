@@ -48,6 +48,12 @@ impl Agent {
         &self.spec().name
     }
 
+    /// Which copy of the program that reads the Agent's Transcripts is on disk, when a plugin
+    /// does; the Session log reads every Transcript again once it changes.
+    pub fn reader(self) -> Option<String> {
+        self.spec().plugin.as_ref().and(plugin::stamp(self))
+    }
+
     /// The Agent that wrote a Transcript starting with `first`: the one whose first line it
     /// matches most closely, and Claude, whose first line varies, when none does.
     pub fn wrote(first: &Value) -> Self {
