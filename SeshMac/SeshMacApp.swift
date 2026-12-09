@@ -93,6 +93,7 @@ extension Notification.Name {
     static let newTask = Notification.Name("newTask")
     static let searchAll = Notification.Name("searchAll")
     static let commandBar = Notification.Name("commandBar")
+    static let reveal = Notification.Name("reveal")
     /// Asks the Task it names to open a new Tab.
     static let newTab = Notification.Name("newTab")
 }

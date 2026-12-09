@@ -120,13 +120,14 @@ struct CommandBar: View {
         return .handled
     }
 
-    /// A Task opens, and a folder unfolds in the sidebar with the folders around it.
+    /// A Task opens and a folder unfolds, and the sidebar scrolls to either.
     private func open(_ row: Row) {
         switch row {
         case .record(let vault, let record):
             let folders = sequence(first: record) { $0.body.parent.flatMap { vault.records[$0] } }.filter { $0.kind == .folder }
             for key in ["open." + vault.name] + folders.map({ "open." + $0.id }) { UserDefaults.standard.set(true, forKey: key) }
             if record.kind == .task { library.selection = record.id }
+            NotificationCenter.default.post(name: .reveal, object: record.id)
         case .hit(let hit): library.open(hit)
         }
         dismiss()
