@@ -195,14 +195,21 @@ final class PlainField: NSTextView, ObservableObject {
 
     var lineHeight: CGFloat { layoutManager?.defaultLineHeight(for: font ?? .systemFont(ofSize: 13)) ?? 17 }
 
+    private var measured: (text: String, width: CGFloat, height: CGFloat)?
+
     /// Measured from the text, not the layout, so asking never resizes anything mid-layout.
+    /// SwiftUI asks many times per keystroke, and shaping a long message each time made typing lag.
     func fittingHeight(width: CGFloat) -> CGFloat {
+        let string = string
+        if let measured, measured.width == width, measured.text == string { return measured.height }
         let text = string.hasSuffix("\n") || string.isEmpty ? string + " " : string
         let box = (text as NSString).boundingRect(
             with: NSSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: font ?? .systemFont(ofSize: NSFont.systemFontSize)])
-        return max(lineHeight, ceil(box.height))
+        let height = max(lineHeight, ceil(box.height))
+        measured = (string, width, height)
+        return height
     }
 }
 
