@@ -47,6 +47,7 @@ struct SeshMacApp: App {
                 Button("Find Previous") { find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift])
                 Button("Search Everything…") { NotificationCenter.default.post(name: .searchAll, object: nil) }
                     .keyboardShortcut("f", modifiers: [.command, .option])
+                Button("Go to…") { NotificationCenter.default.post(name: .commandBar, object: nil) }.keyboardShortcut("k")
             }
         }
     }
@@ -67,6 +68,8 @@ struct SeshMacApp: App {
             FolderPicker(machine: .mac, start: folder, home: NSHomeDirectory()) { _ in }
         } else if let typed = UserDefaults.standard.string(forKey: "startsheet") {
             StartSheetWindow(typed: typed).environmentObject(library)
+        } else if let typed = UserDefaults.standard.string(forKey: "commandbar") {
+            CommandBar(typed: typed).environmentObject(library)
         } else {
             RootView().environmentObject(library)
         }
@@ -89,6 +92,7 @@ struct SeshMacApp: App {
 extension Notification.Name {
     static let newTask = Notification.Name("newTask")
     static let searchAll = Notification.Name("searchAll")
+    static let commandBar = Notification.Name("commandBar")
     /// Asks the Task it names to open a new Tab.
     static let newTab = Notification.Name("newTab")
 }
