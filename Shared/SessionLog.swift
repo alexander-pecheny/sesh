@@ -55,6 +55,8 @@ struct SessionLog {
         let header: String?
         let multi: Bool?
         let options: [Option]
+        /// Claude draws previews beside the options and takes no typed answer then.
+        let preview: Bool?
     }
 
     struct Permission: Decodable, Identifiable, Hashable {

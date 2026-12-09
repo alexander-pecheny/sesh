@@ -128,7 +128,9 @@ fn key(name: &str) -> Input {
 
 /// Claude's question menu: a digit picks an option (and moves on when only one
 /// may be picked), the row after the options takes free text, and in a
-/// multi-select the row after that moves on.
+/// multi-select the row after that moves on. A question whose options carry
+/// previews draws them beside the options, where a digit only moves the cursor
+/// and there is no free-text row.
 fn question_inputs(questions: &Value, answers: &[Answer]) -> Result<Vec<Input>> {
     let questions = questions.as_array().map(Vec::as_slice).unwrap_or_default();
     if questions.len() != answers.len() {
@@ -156,6 +158,11 @@ fn question_inputs(questions: &Value, answers: &[Answer]) -> Result<Vec<Input>> 
             inputs.extend((0..labels.len()).map(|_| key("down")));
             inputs.extend(text.map(Input::Text));
             inputs.extend([key("down"), key("enter")]);
+        } else if question["preview"] == true {
+            match (text, digits.first()) {
+                (None, Some(digit)) => inputs.extend([key(digit), key("enter")]),
+                _ => return Err("a question with previews takes one of its options".into()),
+            }
         } else {
             match (text, digits.first()) {
                 (Some(text), _) => inputs.extend([key(&free_row), Input::Text(text), key("enter")]),
@@ -598,6 +605,13 @@ mod tests {
             keys(&inputs),
             ["2", "1", "3", "down", "down", "down", "Text(\"hamster\")", "down", "enter", "3", "Text(\"water\")", "enter"]
         );
+    }
+
+    #[test]
+    fn a_question_with_previews_takes_enter_after_its_digit() {
+        let questions = json!([{"multi": false, "preview": true, "options": [{"label": "Yes"}, {"label": "No"}]}]);
+        assert_eq!(keys(&question_inputs(&questions, &answers(r#"[{"options":["No"]}]"#)).unwrap()), ["2", "enter"]);
+        assert!(question_inputs(&questions, &answers(r#"[{"text":"maybe"}]"#)).is_err());
     }
 
     #[test]
