@@ -76,6 +76,18 @@ final class TaskCommandTests: XCTestCase {
         XCTAssertEqual(Tree.archived(in: vault).map(\.body.title), ["y", "z"])
     }
 
+    func testFilteringShowsMatchesTheirFoldersAndWhatAMatchingFolderHolds() {
+        let work = make(.folder, "Work")
+        let inner = make(.folder, "Inner", parent: work.id)
+        let login = make(.task, "Fix the Login test", parent: inner.id)
+        _ = make(.task, "Other", parent: inner.id)
+        let docs = make(.folder, "Docs")
+        let readme = make(.task, "Readme", parent: docs.id)
+        let closed = make(.task, "login page", parent: docs.id, archived: true)
+        XCTAssertEqual(Tree.matching("LOGIN", in: vault), [work.id, inner.id, login.id, closed.id])
+        XCTAssertEqual(Tree.matching("doc", in: vault), [docs.id, readme.id, closed.id])
+    }
+
     func testTheScratchpadStaysOutOfTheTree() {
         _ = make(.task, "a")
         let scratchpad = Record(id: "scratchpad-test", kind: .task, body: .init(title: "Scratchpad", kind: "scratchpad"))

@@ -22,6 +22,22 @@ enum Tree {
         byTitle(vault.all(.task).filter { $0.body.archived == true })
     }
 
+    /// What the sidebar shows while filtered: the folders and Tasks whose titles hold `query`,
+    /// everything inside such a folder, and the folders that lead to them.
+    static func matching(_ query: String, in vault: some Records) -> Set<String> {
+        func parent(of record: Record) -> Record? { record.body.parent.flatMap { vault.records[$0] } }
+        func hit(_ record: Record) -> Bool {
+            sequence(first: record, next: parent).contains { ($0.body.title ?? "").localizedCaseInsensitiveContains(query) }
+        }
+        var shown = Set<String>()
+        for record in vault.all(.folder) + vault.all(.task) where hit(record) {
+            // A closed Task shows in the Archive, so its folders need not.
+            guard record.body.archived != true else { shown.insert(record.id); continue }
+            for step in sequence(first: record, next: parent) where !shown.insert(step.id).inserted { break }
+        }
+        return shown
+    }
+
     /// The Tasks an Agent session or Document can move to: every open one but its own.
     static func moveTargets(for record: Record, in vault: some Records) -> [Record] {
         open(in: vault).filter { $0.id != record.body.task }
