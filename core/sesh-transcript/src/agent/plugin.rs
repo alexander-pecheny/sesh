@@ -5,7 +5,7 @@
 //! - `{"stream": 1, "line": {...}}`, a Transcript line, gets
 //!   `{"entries": [...], "turn_over": false}`. An entry is `{"kind": "user" | "text" | "thinking",
 //!   "text", "at"}`, `{"kind": "tool", "call", "name", "input", "at"}` or
-//!   `{"kind": "result", "call", "output", "error", "at"}`.
+//!   `{"kind": "result", "call", "output", "error", "at"}`, which may add a unified `diff`.
 //! - `{"stream": 1, "end": true}` says the stream is done with.
 //! - `{"screen": "..."}` gets `{"menu": null}` or `{"menu": {"title", "options": [[keys, label]]}}`,
 //!   where `keys` are what to press, as `"down enter"`.
@@ -145,7 +145,7 @@ fn entry_of(entry: &Value, ids: &mut Ids) -> Option<Entry> {
         "tool" => Entry::tool(call?, at, entry["name"].as_str().unwrap_or("tool"), &entry["input"]),
         "result" => {
             let output = entry["output"].as_str().unwrap_or_default().to_string();
-            Entry::result(ids.next(), at, call?, output, entry["error"] == true)
+            Entry::result(ids.next(), at, call?, output, entry["error"] == true).with_diff(entry["diff"].as_str().map(str::to_string))
         }
         _ => return None,
     })
