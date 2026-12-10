@@ -27,6 +27,8 @@ final class Conversation: ObservableObject {
     }
     @Published private(set) var state = ""
     @Published private(set) var agent: Agent?
+    /// The model the Agent last showed as in effect, known once its menu has been read or a pick made.
+    @Published private(set) var model: String?
     /// Whether entries older than the first one shown can still be fetched.
     @Published private(set) var earlier = false
     @Published var problem: String?
@@ -515,7 +517,9 @@ final class Conversation: ObservableObject {
         // A fixture has no Host to ask, so it shows what Claude's menu offers.
         guard runner != nil else { return .success(Self.sampleModels) }
         guard let pane, let follower else { return .failure(.init("This chat has no Agent to ask.")) }
-        return await follower.models(pane)
+        let read = await follower.models(pane)
+        if case .success(let models) = read, let current = models.first(where: \.current) { model = current.label }
+        return read
     }
 
     private static let sampleModels = [
@@ -528,7 +532,9 @@ final class Conversation: ObservableObject {
     func pick(model: AgentModel) async -> String? {
         guard runner != nil else { return nil }
         guard let pane else { return "This chat has no Agent to switch." }
-        return await follower?.pick(model: model.label, in: pane)
+        let problem = await follower?.pick(model: model.label, in: pane)
+        if problem == nil { self.model = model.label }
+        return problem
     }
 
     func loginLink() async -> URL? {

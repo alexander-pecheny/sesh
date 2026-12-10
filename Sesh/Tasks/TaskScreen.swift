@@ -186,7 +186,7 @@ private struct SessionScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             content
-            if let session = vault.records[id] { SessionBar(vault: vault, session: session) }
+            if let session = vault.records[id] { SessionBar(vault: vault, session: session, conversation: conversation) }
         }
         .toolbar {
             if let session = vault.records[id], library.showsPane(session) {
