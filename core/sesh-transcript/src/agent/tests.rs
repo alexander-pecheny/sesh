@@ -148,7 +148,7 @@ fn a_codex_copy_read_in_pieces_starts_again_once_it_shows_completed_items() {
 
 #[test]
 fn each_agent_answers_permissions_with_its_own_keys() {
-    assert_eq!(Agent::Claude.permit(true), Some(("1", "Esc to cancel · Tab to amend")));
+    assert_eq!(Agent::Claude.permit(true), Some(("1", "to amend")));
     assert_eq!(Agent::Codex.permit(false), Some(("esc", "Press enter to confirm or esc to cancel")));
     assert_eq!(Agent::Pi.permit(true), None);
     assert!(Agent::Claude.question_menu().is_some() && Agent::Codex.question_menu().is_none());
