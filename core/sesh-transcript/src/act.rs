@@ -618,7 +618,7 @@ picked = "New tasks use {label}""#,
         let (allowed, inputs) = played("Press enter to confirm or esc to cancel", Some(&codex), json!({"op": "permit", "allow": true}));
         assert_eq!((allowed, keys(&inputs)), (Ok(()), vec!["y".to_string()]));
         let claude = json!({"agent": "claude"});
-        let (denied, inputs) = played("Esc to cancel · Tab to amend", Some(&claude), json!({"op": "permit", "allow": false}));
+        let (denied, inputs) = played("tab to amend · ctrl+x r to report unwanted prompt · esc to cancel", Some(&claude), json!({"op": "permit", "allow": false}));
         assert_eq!((denied, keys(&inputs)), (Ok(()), vec!["esc".to_string()]));
         let (closed, inputs) = played("", Some(&claude), json!({"op": "permit", "allow": true}));
         assert!(closed.unwrap_err().starts_with("no menu is open"));

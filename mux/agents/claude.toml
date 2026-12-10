@@ -26,7 +26,7 @@ screen = true
 
 [permissions]
 allow = "1"
-menu = "Esc to cancel · Tab to amend"
+menu = "to amend"
 
 [questions]
 menu = "Enter to select ·"
