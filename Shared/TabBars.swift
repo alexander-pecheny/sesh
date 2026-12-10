@@ -13,6 +13,7 @@ struct SessionBar: View {
     @Environment(\.flavour) private var flavour
     @ObservedObject var vault: Vault
     let session: Record
+    let conversation: Conversation?
     @State private var asked: Change?
     @State private var working = false
     @State private var problem: String?
@@ -35,6 +36,7 @@ struct SessionBar: View {
                 } label: { Label(here.title, systemImage: "desktopcomputer") }
             }
             if let task { folder(of: task) }
+            if let conversation { ModelButton(conversation: conversation) }
             if working { ProgressView().controlSize(.small) }
         }
         .disabled(working)

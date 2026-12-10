@@ -259,7 +259,7 @@ private struct SessionTab: View {
                     }
                 }
             }
-            if let session = vault.records[id] { SessionBar(vault: vault, session: session) }
+            if let session = vault.records[id] { SessionBar(vault: vault, session: session, conversation: conversation) }
         }
         .frame(minWidth: 420, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
         .loadsConversation($conversation, of: id, in: vault, library: library)

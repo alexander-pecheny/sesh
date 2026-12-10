@@ -1,18 +1,28 @@
 import SwiftUI
 
-/// The toolbar's switch of Claude's model for this session, which leaves its default alone.
+/// The session bar's switch of the Agent's model, named for the model once Sesh has read it.
 struct ModelButton: View {
+    @Environment(\.flavour) private var flavour
     @ObservedObject var conversation: Conversation
     @State private var open = false
 
     var body: some View {
-        Button { open = true } label: { Label("Model", image: "sparkles") }
-            .help(conversation.state == "working" ? "Switch the model once \(conversation.agent?.title ?? "the Agent") is done" : "Switch the model for this session")
+        if conversation.agent?.switchesModels == true, conversation.pane != nil {
+            Button { open = true } label: {
+                HStack(spacing: Metric.tiny) {
+                    Label(conversation.model ?? "Model", systemImage: "sparkles")
+                    Image(systemName: "chevron.down").imageScale(.small)
+                }
+                .foregroundStyle(flavour(.subtext0))
+            }
+            .buttonStyle(.plain)
+            .help(conversation.state == "working" ? "Switch the model once \(conversation.agent?.title ?? "the Agent") is done" : "Switch the model")
             .disabled(conversation.state == "working")
             .popover(isPresented: $open) {
                 ModelPicker(conversation: conversation) { open = false }
                     .presentationCompactAdaptation(.popover)
             }
+        }
     }
 }
 
