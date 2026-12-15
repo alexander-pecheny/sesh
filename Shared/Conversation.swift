@@ -202,7 +202,7 @@ final class Conversation: ObservableObject {
         case .pane(let pane):
             let attaching = { [weak self] in
                 guard let self else { return }
-                log.syncing = true
+                log.attach()
                 syncing = true
                 syncStart = .now
             }

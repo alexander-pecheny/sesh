@@ -142,6 +142,16 @@ final class SessionLogTests: XCTestCase {
         XCTAssertTrue(reopened.earlier)
     }
 
+    /// A watch again over the same connection starts afresh: a screen row that the Transcript took
+    /// over while this device was away is too old for the follower's last items, so it goes.
+    func testOpenedOnALaterWatchDropsAScreenRowFromAnEarlierOne() {
+        var log = SessionLog()
+        [hello, item("live.1.9", ord: 1, seq: 1, final: false, entry: "live.1", text: "streaming")].forEach { log.feed($0) }
+        log.attach()
+        [item("new", ord: 9, seq: 30, text: "new"), #"{"t":"opened","session":"w1:p1","seq":30}"#].forEach { log.feed($0) }
+        XCTAssertEqual(texts(log), ["new"])
+    }
+
     /// A resume is caught up when the follower says `synced`, a fresh open as soon as it says `opened`.
     func testSyncingEndsWhenTheFollowerSaysItIsCaughtUp() {
         var resumed = SessionLog()
