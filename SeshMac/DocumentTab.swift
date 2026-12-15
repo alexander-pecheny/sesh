@@ -45,10 +45,7 @@ struct DocumentTab: View {
                     .onAppear { DispatchQueue.main.async { field.focus() } }
             } else {
                 if let image = document.image {
-                    Image(platform: image).resizable().scaledToFit()
-                        .frame(maxWidth: image.size.width, maxHeight: image.size.height)
-                        .padding(Metric.wide)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ZoomingImage(image: image)
                 } else if document.html {
                     HTMLView(html: document.text)
                 } else if !document.markdown {
