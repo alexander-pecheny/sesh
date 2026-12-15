@@ -602,31 +602,16 @@ private struct RowView: View {
 struct ImageViewer: View {
     @Environment(\.dismiss) private var dismiss
     let image: PlatformImage
+    #if os(iOS)
     @State private var scale = 1.0
     @GestureState private var pinch = 1.0
     /// Where a zoomed image has been dragged to, so its edges can be reached.
     @State private var shift = CGSize.zero
     @GestureState private var drag = CGSize.zero
+    #endif
 
     var body: some View {
-        Image(platform: image)
-            .resizable()
-            .scaledToFit()
-            .scaleEffect(scale * pinch)
-            .offset(x: shift.width + drag.width, y: shift.height + drag.height)
-            .gesture(MagnifyGesture().updating($pinch) { value, pinch, _ in pinch = value.magnification }
-                .onEnded {
-                    scale = max(1, scale * $0.magnification)
-                    if scale == 1 { shift = .zero }
-                })
-            .simultaneousGesture(DragGesture().updating($drag) { value, drag, _ in if scale > 1 { drag = value.translation } }
-                .onEnded { value in if scale > 1 { shift.width += value.translation.width; shift.height += value.translation.height } })
-            .onTapGesture(count: 2) {
-                withAnimation {
-                    scale = scale > 1 ? 1 : 2
-                    shift = .zero
-                }
-            }
+        picture
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black)
             .overlay(alignment: .topTrailing) {
@@ -654,7 +639,30 @@ struct ImageViewer: View {
             #endif
     }
 
-    #if os(macOS)
+    #if os(iOS)
+    private var picture: some View {
+        Image(platform: image)
+            .resizable()
+            .scaledToFit()
+            .scaleEffect(scale * pinch)
+            .offset(x: shift.width + drag.width, y: shift.height + drag.height)
+            .gesture(MagnifyGesture().updating($pinch) { value, pinch, _ in pinch = value.magnification }
+                .onEnded {
+                    scale = max(1, scale * $0.magnification)
+                    if scale == 1 { shift = .zero }
+                })
+            .simultaneousGesture(DragGesture().updating($drag) { value, drag, _ in if scale > 1 { drag = value.translation } }
+                .onEnded { value in if scale > 1 { shift.width += value.translation.width; shift.height += value.translation.height } })
+            .onTapGesture(count: 2) {
+                withAnimation {
+                    scale = scale > 1 ? 1 : 2
+                    shift = .zero
+                }
+            }
+    }
+    #else
+    private var picture: some View { ZoomingImage(image: image) }
+
     /// A sheet takes its content's size: the image's own, up to most of the screen.
     private var fitted: CGSize {
         let room = (NSScreen.main?.visibleFrame.size ?? CGSize(width: 1200, height: 800))
