@@ -241,6 +241,13 @@ struct SessionLog {
     /// Whether a message is only on this device, held while the Agent starts.
     func isLocal(_ id: String) -> Bool { local.contains(id) }
 
+    /// A watch starts. Its `opened` keeps only what the follower sends from here on, as one
+    /// connection serves many watches and an item sent to an earlier one may be stale by now.
+    mutating func attach() {
+        syncing = true
+        fresh = []
+    }
+
     /// Takes the items kept on the device, until the follower says what changed since.
     mutating func restore(_ kept: [Item], seq: Int) {
         kept.forEach { put($0, now: Date()) }
