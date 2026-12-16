@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -18,6 +19,7 @@ struct Sidebar: View {
     @State private var anchor: String?
     /// A folder or Task the ⌘K bar went to, lit up for a moment.
     @State private var revealed: String?
+    @State private var table = SidebarTable()
 
     struct Closing: Identifiable {
         let id = UUID()
@@ -49,6 +51,8 @@ struct Sidebar: View {
                 }
                 UnfiledSection(title: "On this Mac", items: library.unfiled[""] ?? [])
             }
+            .background(TableFinder(table: table))
+            .onReceive(changes) { follow(with: proxy) }
             .onReceive(NotificationCenter.default.publisher(for: .reveal)) { note in
                 guard let id = note.object as? String else { return }
                 revealed = id
@@ -74,7 +78,10 @@ struct Sidebar: View {
                 // A pointer resting on the edge would otherwise reorder the list at every twitch.
                 leaving = Task {
                     try? await Task.sleep(for: .seconds(1))
-                    if !Task.isCancelled { order = [:] }
+                    if !Task.isCancelled {
+                        table.reordering.send()
+                        order = [:]
+                    }
                 }
             }
         }
@@ -122,6 +129,22 @@ struct Sidebar: View {
             guard let vault = chosen?.0 ?? library.vaults.first else { return adding = true }
             let record = chosen?.1
             naming = .init(goal: .task, vault: vault, parent: record?.kind == .folder ? record?.id : record?.body.parent)
+        }
+    }
+
+    /// Fires just before anything that can reorder the sidebar.
+    private var changes: some Publisher<Void, Never> {
+        Publishers.MergeMany([library.objectWillChange, table.reordering] + library.vaults.map(\.objectWillChange))
+    }
+
+    /// Scrolls to the open Task if it is newly opened, or if a reorder takes it out of view; one
+    /// the user scrolled away from stays away.
+    private func follow(with proxy: ScrollViewProxy) {
+        let (opened, row, seen) = (library.selection, table.row, table.showsRow)
+        Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let id = library.selection, id != opened || (seen && table.row != row), !table.showsRow else { return }
+            withAnimation { proxy.scrollTo(id, anchor: .center) }
         }
     }
 
@@ -192,6 +215,42 @@ struct Sidebar: View {
             }
         }
     }
+}
+
+/// The table under the sidebar's List, which alone knows what rows are in view: SwiftUI's own
+/// visibility callbacks miss rows in a List on the Mac.
+@MainActor
+private final class SidebarTable {
+    weak var sibling: NSView?
+    let reordering = ObservableObjectPublisher()
+
+    private var view: NSTableView? {
+        guard let sibling else { return nil }
+        return sequence(first: sibling, next: \.superview).lazy.compactMap(Self.table).first
+    }
+
+    var row: Int { view?.selectedRow ?? -1 }
+
+    var showsRow: Bool {
+        guard let view, view.selectedRow >= 0 else { return false }
+        return view.rows(in: view.visibleRect).contains(view.selectedRow)
+    }
+
+    private static func table(in view: NSView) -> NSTableView? {
+        view as? NSTableView ?? view.subviews.lazy.compactMap(table).first
+    }
+}
+
+private struct TableFinder: NSViewRepresentable {
+    let table: SidebarTable
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        table.sibling = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 private struct VaultSection: View {
