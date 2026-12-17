@@ -88,3 +88,35 @@ struct ZoomingImage: NSViewRepresentable {
         }
     }
 }
+
+/// Calls `action` on a click in the window that the sheet holding this view is attached to,
+/// which a sheet otherwise swallows, and swallows that click.
+struct OutsideClick: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> Watcher { Watcher(action: action) }
+    func updateNSView(_ view: Watcher, context: Context) { view.action = action }
+
+    final class Watcher: NSView {
+        var action: () -> Void
+        private var monitor: Any?
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                guard let self, let parent = self.window?.sheetParent, event.window === parent else { return event }
+                self.action()
+                return nil
+            }
+        }
+    }
+}

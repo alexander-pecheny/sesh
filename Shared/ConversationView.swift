@@ -616,9 +616,7 @@ struct ImageViewer: View {
             .background(.black)
             .overlay(alignment: .topTrailing) {
                 Button { dismiss() } label: {
-                    Image.lucide("x", size: Metric.title).foregroundStyle(.white)
-                        .frame(width: Metric.control, height: Metric.control)
-                        .background(.white.opacity(0.2), in: .circle)
+                    Image.lucide("x", size: Metric.title).modifier(Floating())
                 }
                 .padding(Metric.wide)
                 .keyboardShortcut(.cancelAction)
@@ -626,9 +624,7 @@ struct ImageViewer: View {
             }
             .overlay(alignment: .topLeading) {
                 ShareLink(item: Image(platform: image), preview: SharePreview("Image", image: Image(platform: image))) {
-                    Image(systemName: "square.and.arrow.up").foregroundStyle(.white)
-                        .frame(width: Metric.control, height: Metric.control)
-                        .background(.white.opacity(0.2), in: .circle)
+                    Image(systemName: "square.and.arrow.up").modifier(Floating())
                 }
                 .buttonStyle(.plain)
                 .padding(Metric.wide)
@@ -636,7 +632,18 @@ struct ImageViewer: View {
             }
             #if os(macOS)
             .frame(width: fitted.width, height: fitted.height)
+            .background(OutsideClick { dismiss() })
             #endif
+    }
+
+    /// A white icon on a dark circle with a light rim, which shows on any image.
+    private struct Floating: ViewModifier {
+        func body(content: Content) -> some View {
+            content.foregroundStyle(.white)
+                .frame(width: Metric.control, height: Metric.control)
+                .background(.black.opacity(0.55), in: .circle)
+                .overlay(Circle().strokeBorder(.white.opacity(0.35)))
+        }
     }
 
     #if os(iOS)
