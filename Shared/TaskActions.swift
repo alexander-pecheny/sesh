@@ -196,6 +196,34 @@ enum TaskActions {
         return Start.recent(mine + own + sessions.compactMap(\.body.repo) + tasks.compactMap(\.body.repo), home: home)
     }
 
+    /// The repository on `machine` that the Task, or else its folder, last worked on elsewhere:
+    /// a clone of the same origin among `candidates`, at the same place under the home folder, or
+    /// next to the candidates. Nil when the Task or its folder has worked on `machine` already.
+    static func counterpart(for task: Record, on machine: Machine, among candidates: [String], in vault: Vault, library: Library) async -> String? {
+        let near = Tree.nearest(library.vaults.flatMap { $0.all(.session) }, to: task, in: vault)
+            .filter { Tree.rank($0, to: task, in: vault) < 2 }
+        guard !near.contains(where: { $0.body.machine == machine.alias }),
+              let used = near.first(where: { $0.body.repo != nil }), let repo = used.body.repo else { return nil }
+        let there = await origins(of: [repo], on: self.machine(used.body.machine))
+        guard let origin = there.origins[repo] else { return nil }
+        let name = (repo as NSString).lastPathComponent
+        let places = candidates + [Start.abbreviate(repo, home: there.home), "\(Start.parent(of: candidates))/\(name)"]
+        let here = await origins(of: places, on: machine)
+        return places.first { here.origins[$0] == origin }
+    }
+
+    /// `$HOME` on `machine` and where each of `repos` that has an origin lives on the web.
+    private static func origins(of repos: [String], on machine: Machine) async -> (home: String?, origins: [String: String]) {
+        let asks = repos.map { "git -C \(shellPath($0)) remote get-url origin 2>/dev/null || echo" }
+        let lines = (await machine.run((["echo \"$HOME\""] + asks).joined(separator: "; "))).out.components(separatedBy: "\n")
+        guard lines.count > repos.count else { return (nil, [:]) }
+        let found = zip(repos, lines.dropFirst()).compactMap { repo, line -> (String, String)? in
+            let remote = line.trimmingCharacters(in: .whitespaces)
+            return remote.isEmpty ? nil : (repo, Repo(remote: remote)?.web.absoluteString ?? remote)
+        }
+        return (lines[0], Dictionary(found, uniquingKeysWith: { first, _ in first }))
+    }
+
     /// Gives a new Task a branch named by a model from its title, so starting work later asks
     /// for nothing; a slug of the title when no model answers.
     static func nameBranch(of task: Record, in vault: Vault) {

@@ -42,6 +42,8 @@ struct NewTabSheet: View {
     /// What the new Worktree branches from, as the repository's branches say.
     @State private var base: String?
     @State private var home: String?
+    /// The clone on this machine of what the Task or its folder worked on elsewhere.
+    @State private var matched: String?
     @FocusState private var focused: Bool
     /// The folder a link is cloned into, once the user changed it.
     @State private var into: String?
@@ -62,7 +64,9 @@ struct NewTabSheet: View {
     /// Whether the Agent session asks where it works; a Scratchpad's starts in the home folder.
     private var asksFolder: Bool { tab == .session && !task.scratchpad }
     private var machines: [Machine] { TaskActions.machines(for: task, in: vault) }
-    private var recents: [String] { TaskActions.recentRepos(for: current, on: alias, home: home, in: vault, library: library) }
+    private var recents: [String] {
+        Start.recent([matched].compactMap { $0 } + TaskActions.recentRepos(for: current, on: alias, home: home, in: vault, library: library), home: home)
+    }
     private var path: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// The repository's name, when what was typed is a link to clone.
     private var linked: String? { choice == Self.other ? Start.cloneName(of: path) : nil }
@@ -162,13 +166,18 @@ struct NewTabSheet: View {
             choose()
         }
         .task(id: alias) {
-            home = nil
+            (home, matched) = (nil, nil)
             choose()
             guard let machine else { return }
             let found = (await machine.run("printf %s \"$HOME\"")).out
             guard !Task.isCancelled, !found.isEmpty else { return }
             home = found
             choose()
+            let picked = choice
+            guard !task.scratchpad, let matched = await TaskActions.counterpart(for: current, on: machine, among: recents, in: vault, library: library),
+                  !Task.isCancelled, choice == picked, shown.draft?.alias != alias else { return }
+            self.matched = matched
+            choice = recents.first ?? Self.other
         }
         .task(id: "\(alias ?? "")|\(repo ?? "")|\(parallel)") { await suggest() }
         .onChange(of: linked) { into = nil }

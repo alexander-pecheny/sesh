@@ -20,11 +20,7 @@ final class NewAgentTab: ObservableObject, Identifiable {
 
     @Published var agent: Agent { didSet { if agent != oldValue { warm() } } }
     @Published var machine: String? {
-        didSet {
-            guard machine != oldValue else { return }
-            let first = scratchpad ? nil : recents.first
-            if first != repo { repo = first } else { warm() }
-        }
+        didSet { if machine != oldValue { follow() } }
     }
     /// The repository the Agent works in, nil for none.
     @Published var repo: String? { didSet { if repo != oldValue { warm() } } }
@@ -87,6 +83,21 @@ final class NewAgentTab: ObservableObject, Identifiable {
     var place: String {
         let place = TaskActions.machine(machine).title
         return repo.map { "\(($0 as NSString).lastPathComponent) on \(place)" } ?? place
+    }
+
+    /// Takes, on the machine just chosen, the clone of what the Task or its folder worked on
+    /// elsewhere, else the repository used there last.
+    private func follow() {
+        let chosen = machine
+        guard !scratchpad, let record, let library else { return take(nil) }
+        Task {
+            let matched = await TaskActions.counterpart(for: record, on: TaskActions.machine(chosen), among: recents, in: vault, library: library)
+            if machine == chosen { take(matched ?? recents.first) }
+        }
+    }
+
+    private func take(_ first: String?) {
+        if first != repo { repo = first } else { warm() }
     }
 
     /// Stops any warm Agent and starts one for the choices as they are now. Each start waits for

@@ -63,13 +63,17 @@ enum Tree {
     /// Tasks in its folder or the folders inside it, then the rest of its Vault, then other Vaults,
     /// each newest first.
     static func nearest(_ sessions: [Record], to task: Record, in vault: some Records) -> [Record] {
-        func rank(_ session: Record) -> Int {
-            guard let id = session.body.task, let other = vault.records[id], other.kind == .task else { return 3 }
-            if id == task.id { return 0 }
-            guard let folder = task.body.parent else { return 1 }
-            return contains(folder, other.body.parent, in: vault) ? 1 : 2
+        sessions.sorted {
+            (rank($0, to: task, in: vault), -($0.body.position ?? 0)) < (rank($1, to: task, in: vault), -($1.body.position ?? 0))
         }
-        return sessions.sorted { (rank($0), -($0.body.position ?? 0)) < (rank($1), -($1.body.position ?? 0)) }
+    }
+
+    /// How near a session is to `task`: 0 its own, 1 its folder's, 2 its Vault's, 3 another Vault's.
+    static func rank(_ session: Record, to task: Record, in vault: some Records) -> Int {
+        guard let id = session.body.task, let other = vault.records[id], other.kind == .task else { return 3 }
+        if id == task.id { return 0 }
+        guard let folder = task.body.parent else { return 1 }
+        return contains(folder, other.body.parent, in: vault) ? 1 : 2
     }
 
     private static func contains(_ folder: String, _ target: String?, in vault: some Records) -> Bool {
