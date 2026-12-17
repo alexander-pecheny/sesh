@@ -152,6 +152,8 @@ fn each_agent_answers_permissions_with_its_own_keys() {
     assert_eq!(Agent::Codex.permit(false), Some(("esc", "Press enter to confirm or esc to cancel")));
     assert_eq!(Agent::Pi.permit(true), None);
     assert!(Agent::Claude.question_menu().is_some() && Agent::Codex.question_menu().is_none());
+    let (menu, _) = Agent::Claude.question_menu().unwrap();
+    assert!(["Enter to select · ↑/↓ to navigate", "↑/↓ to navigate · enter to select · esc to cancel"].iter().all(|footer| footer.contains(menu)));
     assert_eq!(ALL.map(Agent::reads_screen), [true, false, false]);
 }
 

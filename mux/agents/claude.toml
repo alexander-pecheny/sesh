@@ -29,7 +29,7 @@ allow = "1"
 menu = "to amend"
 
 [questions]
-menu = "Enter to select ·"
+menu = "to select ·"
 submit = "Submit answers"
 
 [models]

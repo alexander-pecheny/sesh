@@ -24,7 +24,7 @@
       "claude-code"
     ],
     "questions": {
-      "menu": "Enter to select ·",
+      "menu": "to select ·",
       "submit": "Submit answers"
     },
     "resume": {
