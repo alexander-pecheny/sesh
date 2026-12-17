@@ -266,9 +266,10 @@ impl Reconciler {
     /// Takes in one settled read of the screen.
     pub fn see(&mut self, view: View, now: Instant) {
         // Claude hides its spinner while a long reply streams; its word, not its stale count, stays.
-        self.status = match (view.status.is_empty(), self.stopped) {
-            (true, None) => self.status.split(" (").next().unwrap_or_default().to_string(),
-            _ => view.status.clone(),
+        self.status = if view.status.is_empty() && !view.done && self.stopped.is_none() {
+            self.status.split(" (").next().unwrap_or_default().to_string()
+        } else {
+            view.status.clone()
         };
         let held = view.blocks.iter().rposition(|block| self.corpus.holds(block, view.width));
         let fresh: Vec<(usize, &Block)> = view

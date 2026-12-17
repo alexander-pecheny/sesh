@@ -112,6 +112,17 @@ fn the_spinner_word_stays_while_a_long_reply_hides_the_spinner() {
 }
 
 #[test]
+fn the_spinner_word_goes_once_the_turn_closes_with_shells_still_running() {
+    let now = Instant::now();
+    let rule = "─".repeat(100);
+    let screen = |status: &str| View::read(&format!("⏺ Merged.\n\n{status}\n\n{rule}\n❯ \n{rule}\n")).unwrap();
+    let mut live = Reconciler::default();
+    live.see(screen("✶ Jitterbugging… (3m 2s)"), now);
+    live.see(screen("✻ Cogitated for 7m 55s · done 1:18 PM · 4 shells still running"), now);
+    assert_eq!(live.shown(now).status, "");
+}
+
+#[test]
 fn a_line_claude_hides_while_its_link_streams_stays() {
     let now = Instant::now();
     let mut live = Reconciler::default();

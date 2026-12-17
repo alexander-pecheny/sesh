@@ -223,6 +223,8 @@ pub(crate) enum Kind {
 pub struct View {
     pub(crate) blocks: Vec<Block>,
     pub(crate) status: String,
+    /// Whether the status line closes a turn, which keeps no spinner word.
+    pub(crate) done: bool,
     pub(crate) width: usize,
 }
 
@@ -245,11 +247,12 @@ impl View {
         let width = measure(texts[top].trim_end());
         // The status line sits above the prompt box, among notices, tips and the todo list.
         let mut end = top;
-        let mut status = String::new();
+        let (mut status, mut done) = (String::new(), false);
         for i in (top.saturating_sub(16)..top).rev() {
             let text = &texts[i];
             if let Some(line) = spinner(text) {
-                (end, status) = (i, if finished(line) { String::new() } else { line.to_string() });
+                done = finished(line);
+                (end, status) = (i, if done { String::new() } else { line.to_string() });
                 break;
             }
             if text.starts_with(MARKERS) || text.starts_with('❯') {
@@ -259,7 +262,7 @@ impl View {
         while end > 0 && (texts[end - 1].trim().is_empty() || notice(&texts[end - 1])) {
             end -= 1;
         }
-        Some(View { blocks: blocks(&rows[..end]), status, width })
+        Some(View { blocks: blocks(&rows[..end]), status, done, width })
     }
 
     pub fn status(&self) -> &str {
