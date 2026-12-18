@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// ⌘K: folders and Tasks by title as soon as a key is typed, then what Search Everything finds.
+/// ⌘K: the Tasks and Tabs shown lately, then folders and Tasks by title as soon as a key is typed,
+/// and what Search Everything finds.
 struct CommandBar: View {
     @EnvironmentObject private var library: Library
     @StateObject private var search = Search()
@@ -12,11 +13,13 @@ struct CommandBar: View {
 
     enum Row: Identifiable {
         case record(Vault, Record)
+        case visit(Vault, Record, TabItem)
         case hit(Hit)
 
         var id: String {
             switch self {
             case .record(_, let record): record.id
+            case .visit(_, let task, let tab): "visit:\(task.id):\(tab)"
             case .hit(let hit): "hit:\(hit.kind):\(hit.id)"
             }
         }
@@ -27,7 +30,9 @@ struct CommandBar: View {
         VStack(spacing: 0) {
             HStack(spacing: Metric.gap) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Go to a Task or folder, or search everything", text: $search.query)
+                // A one-line field clips the descenders of a font larger than the system's while it is edited.
+                TextField("Go to a Task or folder, or search everything", text: $search.query, axis: .vertical)
+                    .lineLimit(1)
                     .textFieldStyle(.plain)
                     .font(.ui(Metric.title))
                     .focused($focused)
@@ -76,15 +81,23 @@ struct CommandBar: View {
     @ViewBuilder private func label(_ row: Row) -> some View {
         switch row {
         case .record(let vault, let record):
-            HStack(spacing: Metric.gap) {
-                Image(systemName: icon(record)).foregroundStyle(.secondary).frame(width: Metric.wide)
-                Text(record.body.title ?? "Untitled").lineLimit(1)
-                Spacer()
-                Text(place(of: record, in: vault)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-            }
-            .padding(.vertical, Metric.tiny)
+            line(icon(record), record.body.title ?? "Untitled", place(of: record, in: vault))
+        case .visit(let vault, let task, .journal):
+            line(icon(task), task.body.title ?? "Untitled", place(of: task, in: vault))
+        case .visit(let vault, let task, let tab):
+            line(tab.icon(in: vault), tab.title(in: vault), task.body.title ?? "Untitled")
         case .hit(let hit): HitRow(hit: hit)
         }
+    }
+
+    private func line(_ icon: String, _ title: String, _ place: String) -> some View {
+        HStack(spacing: Metric.gap) {
+            Image(systemName: icon).foregroundStyle(.secondary).frame(width: Metric.wide)
+            Text(title).lineLimit(1)
+            Spacer()
+            Text(place).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+        }
+        .padding(.vertical, Metric.tiny)
     }
 
     private func icon(_ record: Record) -> String {
@@ -103,7 +116,7 @@ struct CommandBar: View {
     /// then the search hits that are not one of them.
     private var rows: [Row] {
         let words = search.query.split(separator: " ")
-        guard !words.isEmpty else { return [] }
+        guard !words.isEmpty else { return visits }
         let records = library.vaults.flatMap { vault in
             (vault.all(.task) + vault.all(.folder))
                 .filter { record in words.allSatisfy { (record.body.title ?? "").localizedCaseInsensitiveContains($0) } }
@@ -112,6 +125,18 @@ struct CommandBar: View {
         .sorted { (rank($0.1), $0.1.body.title ?? "") < (rank($1.1), $1.1.body.title ?? "") }
         let shown = Set(records.map(\.1.id))
         return records.map { Row.record($0, $1) } + search.hits.filter { !(shown.contains($0.id) && $0.kind == "task") }.map(Row.hit)
+    }
+
+    /// Where the user has been, but not where they are, nor a Task closed or a Terminal gone since.
+    private var visits: [Row] {
+        let here = library.selection.map { Library.Visit(task: $0, tab: library.current[$0] ?? .journal) }
+        return library.visits.filter { $0 != here }.compactMap { visit in
+            guard let vault = library.vault(of: visit.task), let task = vault.records[visit.task],
+                  !task.deleted, task.body.archived != true else { return nil }
+            let open = visit.tab == .journal || library.tabs[visit.task]?.contains(visit.tab) == true
+            let alive = visit.tab.record.flatMap { vault.records[$0] }.map { !$0.deleted && $0.body.task == task.id } ?? false
+            return open || alive ? .visit(vault, task, visit.tab) : nil
+        }
     }
 
     private func rank(_ record: Record) -> Int {
@@ -124,16 +149,25 @@ struct CommandBar: View {
         return .handled
     }
 
-    /// A Task opens and a folder unfolds, and the sidebar scrolls to either.
+    /// A Task opens and a folder unfolds, and the sidebar scrolls to either; a closed Task reopens.
     private func open(_ row: Row) {
         switch row {
         case .record(let vault, let record):
-            let folders = sequence(first: record) { $0.body.parent.flatMap { vault.records[$0] } }.filter { $0.kind == .folder }
-            for key in ["open." + vault.name] + folders.map({ "open." + $0.id }) { UserDefaults.standard.set(true, forKey: key) }
             if record.kind == .task { library.selection = record.id }
-            NotificationCenter.default.post(name: .reveal, object: record.id)
+            library.reveal(record.id, in: vault)
+        case .visit(_, let task, let tab): library.open(tab, in: task.id)
         case .hit(let hit): library.open(hit)
         }
         close()
+    }
+}
+
+extension Library {
+    /// Unfolds the Vault and folders a record sits in, and has the sidebar scroll to it and light it up.
+    func reveal(_ id: String, in vault: Vault) {
+        guard let record = vault.records[id] else { return }
+        let folders = sequence(first: record) { $0.body.parent.flatMap { vault.records[$0] } }.filter { $0.kind == .folder }
+        for key in ["open." + vault.name] + folders.map({ "open." + $0.id }) { UserDefaults.standard.set(true, forKey: key) }
+        NotificationCenter.default.post(name: .reveal, object: id)
     }
 }

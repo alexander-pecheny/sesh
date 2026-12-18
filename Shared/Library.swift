@@ -10,10 +10,12 @@ import UIKit
 @MainActor
 final class Library: ObservableObject {
     @Published private(set) var vaults: [Vault] = []
-    @Published var selection: String? { didSet { keep(); markSeen() } }
+    @Published var selection: String? { didSet { visit(); keep(); markSeen() } }
     /// The open Tabs of each Task by its id; the Journal is never in here, as it never closes.
     @Published var tabs: [String: [TabItem]] = [:] { didSet { keep(); share(since: oldValue) } }
-    @Published var current: [String: TabItem] = [:] { didSet { keep(); markSeen() } }
+    @Published var current: [String: TabItem] = [:] { didSet { visit(); keep(); markSeen() } }
+    /// The Tasks and Tabs shown lately, newest first, for ⌘K to offer before anything is typed.
+    private(set) var visits: [Visit] = []
     /// Agent sessions being started, by Task, shown as Tabs until their Agent is ready.
     @Published var starting: [String: [Starting]] = [:]
 
@@ -72,11 +74,25 @@ final class Library: ObservableObject {
         var selection: String?
         var tabs: [String: [TabItem]]
         var current: [String: TabItem]
+        var visits: [Visit]?
+    }
+
+    struct Visit: Codable, Hashable {
+        let task: String
+        let tab: TabItem
     }
 
     /// What was open survives a restart, Terminals included: their shells run in sesh-mux.
     private func keep() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(Kept(selection: selection, tabs: tabs, current: current)), forKey: "tabs")
+        let kept = Kept(selection: selection, tabs: tabs, current: current, visits: visits)
+        UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: "tabs")
+    }
+
+    private func visit() {
+        guard let task = selection else { return }
+        let here = Visit(task: task, tab: current[task] ?? .journal)
+        guard here.tab.kept, visits.first != here else { return }
+        visits = [here] + visits.filter { $0 != here }.prefix(30)
     }
 
     /// Puts each Task whose Tabs changed here on every device's strip.
@@ -194,6 +210,7 @@ final class Library: ObservableObject {
         if let kept = UserDefaults.standard.data(forKey: "tabs").flatMap({ try? JSONDecoder().decode(Kept.self, from: $0) }) {
             (selection, tabs, current) = (kept.selection, kept.tabs.mapValues { $0.filter(\.kept) },
                                           kept.current.filter(\.value.kept))
+            visits = kept.visits ?? []
         }
     }
 

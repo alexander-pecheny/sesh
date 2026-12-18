@@ -123,6 +123,12 @@ struct Sidebar: View {
                   task.kind == .task, task.body.archived != true, !task.scratchpad else { return }
             closing = Closing(items: [.init(vault: vault, task: task)])
         }
+        .onChange(of: library.selection) { _, id in
+            // Opening a closed Task, from the Archive, ⌘K or search, takes it back among the open ones.
+            guard let id, let vault = library.vault(of: id), let task = vault.records[id], task.body.archived == true else { return }
+            Tree.reopen(task, in: vault)
+            library.reveal(id, in: vault)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in
             // Beside the chosen Task, in its folder, or at the top of the first Vault.
             let chosen = library.selection.flatMap { id in library.vault(of: id).map { ($0, $0.records[id]) } }
