@@ -33,6 +33,7 @@ struct CommandBar: View {
                 // A one-line field clips the descenders of a font larger than the system's while it is edited.
                 TextField("Go to a Task or folder, or search everything", text: $search.query, axis: .vertical)
                     .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .textFieldStyle(.plain)
                     .font(.ui(Metric.title))
                     .focused($focused)
@@ -127,10 +128,15 @@ struct CommandBar: View {
         return records.map { Row.record($0, $1) } + search.hits.filter { !(shown.contains($0.id) && $0.kind == "task") }.map(Row.hit)
     }
 
-    /// Where the user has been, but not where they are, nor a Task closed or a Terminal gone since.
+    /// Where the user has been, but not where they are, nor a Task closed or a Terminal gone since;
+    /// then the other open Tasks that changed last.
     private var visits: [Row] {
         let here = library.selection.map { Library.Visit(task: $0, tab: library.current[$0] ?? .journal) }
-        return library.visits.filter { $0 != here }.compactMap { visit in
+        let tasks = library.vaults.flatMap { vault in Tree.open(in: vault).map { ($0.id, library.changed($0, in: vault)) } }
+            .sorted { $0.1 > $1.1 }
+            .map { Library.Visit(task: $0.0, tab: .journal) }
+        let visits = library.visits + tasks.filter { task in !library.visits.contains { $0.task == task.task } }
+        return visits.filter { $0 != here }.prefix(20).compactMap { visit in
             guard let vault = library.vault(of: visit.task), let task = vault.records[visit.task],
                   !task.deleted, task.body.archived != true else { return nil }
             let open = visit.tab == .journal || library.tabs[visit.task]?.contains(visit.tab) == true
