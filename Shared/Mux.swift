@@ -100,6 +100,13 @@ enum Mux {
         let result: Result
     }
 
+    /// Runs a sesh-mux command, starting the server again and retrying once if it stopped after Sesh last woke it.
+    private static func run(_ args: String, on runner: Runner) async -> Ran {
+        let ran = await runner.run("\(command) \(args)")
+        guard ran.err.contains("no sesh-mux server is running"), await runner.run(wake(upgrade: false)).ok else { return ran }
+        return await runner.run("\(command) \(args)")
+    }
+
     private static func opened(_ ran: Ran) -> Result<Opened, Failure> {
         guard ran.ok else { return .failure(Failure(ran.problem)) }
         guard let result = try? JSONDecoder().decode(Response.self, from: Data(ran.out.utf8)).result,
@@ -119,8 +126,8 @@ enum Mux {
     /// the branch already has, or else a new one.
     static func worktree(_ repo: String, branch: String, label: String, on runner: Runner) async -> Result<Opened, Failure> {
         let args = "--cwd \(quote(repo)) --branch \(quote(branch)) --label \(quote(label)) --no-focus"
-        guard case .success(let found) = opened(await runner.run("\(command) worktree open \(args)")) else {
-            return opened(await runner.run("\(command) worktree create \(args)"))
+        guard case .success(let found) = opened(await run("worktree open \(args)", on: runner)) else {
+            return opened(await run("worktree create \(args)", on: runner))
         }
         guard found.reused, let path = found.path else { return .success(found) }
         return await tab(in: found.workspace, folder: path, label: label, on: runner).map {
@@ -129,13 +136,13 @@ enum Mux {
     }
 
     static func workspace(_ folder: String, label: String, on runner: Runner) async -> Result<Opened, Failure> {
-        opened(await runner.run("\(command) workspace create --cwd \(quote(folder)) --label \(quote(label)) --no-focus"))
+        opened(await run("workspace create --cwd \(quote(folder)) --label \(quote(label)) --no-focus", on: runner))
     }
 
     /// Another pane in an existing Workspace, for a second Agent session or a Terminal.
     static func tab(in workspace: String, folder: String, label: String, on runner: Runner) async -> Result<Opened, Failure> {
-        let ran = await runner.run(
-            "\(command) tab create --workspace \(quote(workspace)) --cwd \(quote(folder)) --label \(quote(label)) --no-focus")
+        let ran = await run(
+            "tab create --workspace \(quote(workspace)) --cwd \(quote(folder)) --label \(quote(label)) --no-focus", on: runner)
         return opened(ran).map { Opened(workspace: workspace, pane: $0.pane) }
     }
 
@@ -165,7 +172,7 @@ enum Mux {
             struct Result: Decodable { let pane: Pane }
             let result: Result
         }
-        let ran = await runner.run("\(command) pane get \(quote(pane))")
+        let ran = await run("pane get \(quote(pane))", on: runner)
         if let got = try? JSONDecoder().decode(Got.self, from: Data(ran.out.utf8)) { return .found(got.result.pane) }
         return (ran.err + ran.out).contains("pane_not_found") ? .gone : .unreachable(ran.problem)
     }
@@ -185,7 +192,7 @@ enum Mux {
             }
             let result: Result
         }
-        let ran = await runner.run("\(command) pane process-info --pane \(quote(pane))")
+        let ran = await run("pane process-info --pane \(quote(pane))", on: runner)
         guard let info = try? JSONDecoder().decode(Got.self, from: Data(ran.out.utf8)).result.process_info,
               let shell = info.shell_pid else { return false }
         return info.foreground_process_group_id == shell
@@ -193,24 +200,23 @@ enum Mux {
 
     /// Ends a Terminal's shell.
     static func close(_ pane: String, on runner: Runner) async {
-        _ = await runner.run("\(command) pane close \(quote(pane))")
+        _ = await run("pane close \(quote(pane))", on: runner)
     }
 
     /// The link `--remote-control` prints when it starts, which opens the Claude app on
     /// exactly this conversation.
     static func claudeLink(for pane: String, on runner: Runner) async -> URL? {
-        let ran = await runner.run(
-            "\(command) agent read \(quote(pane)) --source recent-unwrapped --lines 1000"
-                + " | grep -o 'https://claude.ai/code/session_[A-Za-z0-9_]*' | tail -n 1")
+        let ran = await run("agent read \(quote(pane)) --source recent-unwrapped --lines 1000"
+                + " | grep -o 'https://claude.ai/code/session_[A-Za-z0-9_]*' | tail -n 1", on: runner)
         return URL(string: ran.out.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.host == nil ? nil : $0 }
     }
 
     static func removeWorktree(of workspace: String, force: Bool, on runner: Runner) async -> Ran {
-        await runner.run("\(command) worktree remove --workspace \(quote(workspace))\(force ? " --force" : "")")
+        await run("worktree remove --workspace \(quote(workspace))\(force ? " --force" : "")", on: runner)
     }
 
     static func closeWorkspace(_ workspace: String, on runner: Runner) async {
-        _ = await runner.run("\(command) workspace close \(quote(workspace))")
+        _ = await run("workspace close \(quote(workspace))", on: runner)
     }
 
     static func agentNames(on runner: Runner) async -> Set<String> {
@@ -221,7 +227,7 @@ enum Mux {
             }
             let result: Result
         }
-        let ran = await runner.run("\(command) agent list")
+        let ran = await run("agent list", on: runner)
         let list = try? JSONDecoder().decode(List.self, from: Data(ran.out.utf8))
         return Set(list?.result.agents.compactMap(\.name) ?? [])
     }
@@ -238,7 +244,7 @@ enum Mux {
             }
             let result: Result
         }
-        let ran = await runner.run("\(command) workspace list")
+        let ran = await run("workspace list", on: runner)
         let list = try? JSONDecoder().decode(List.self, from: Data(ran.out.utf8))
         return Dictionary(list?.result.workspaces.map { ($0.workspace_id, $0.label) } ?? [], uniquingKeysWith: { a, _ in a })
     }
