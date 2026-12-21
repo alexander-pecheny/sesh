@@ -180,7 +180,7 @@ final class ChatScroll: ObservableObject {
     /// Brings a row to the top of the view, now or once the list has it.
     func reveal(_ id: String) {
         revealing = id
-        guard phase != .opening, ids.contains(id) else { return }
+        guard surface != nil, phase != .opening, ids.contains(id) else { return }
         revealing = nil
         phase = .anchored
         place((id, 0))

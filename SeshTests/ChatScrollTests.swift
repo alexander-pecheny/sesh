@@ -120,6 +120,20 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertEqual(scroll.phase, .anchored)
     }
 
+    func testRevealWhileNoListShowsTheChatWaitsForTheNextList() {
+        do {
+            let gone = FakeList()
+            scroll.attach(gone)
+            show(rows(numbered(1...50)), on: gone)
+        }
+        XCTAssertNil(scroll.surface)
+        scroll.reveal("r10")
+        scroll.attach(list)
+        show(rows(numbered(1...50)))
+        XCTAssertEqual(list.offset, list.top(of: "r10"))
+        XCTAssertEqual(scroll.phase, .anchored)
+    }
+
     func testResizeKeepsTheReadRow() {
         show(rows(numbered(1...50)))
         read("r10", at: -30)
