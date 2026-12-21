@@ -89,6 +89,8 @@ final class NewAgentTab: ObservableObject, Identifiable {
     /// elsewhere, else the repository used there last.
     private func follow() {
         let chosen = machine
+        // A start queued before the change would pair the new machine with the old folder.
+        generation += 1
         guard !scratchpad, let record, let library else { return take(nil) }
         Task {
             let matched = await TaskActions.counterpart(for: record, on: TaskActions.machine(chosen), among: recents, in: vault, library: library)
@@ -161,7 +163,7 @@ final class NewAgentTab: ObservableObject, Identifiable {
 
     private func start(branch: String?) async {
         guard let task = record else { return }
-        let runner = TaskActions.machine(machine)
+        let (runner, repo) = (TaskActions.machine(machine), repo)
         let mine = generation
         // What the repository had before, so taking the session back removes only what its start made.
         let before = repo == nil ? nil : (worktrees: await Git.worktrees(of: repo ?? "", on: runner),

@@ -196,17 +196,17 @@ enum TaskActions {
         return Start.recent(mine + own + sessions.compactMap(\.body.repo) + tasks.compactMap(\.body.repo), home: home)
     }
 
-    /// The repository on `machine` that the Task, or else its folder, last worked on elsewhere:
-    /// a clone of the same origin among `candidates`, at the same place under the home folder, or
-    /// next to the candidates. Nil when the Task has worked on `machine` already; its folder's
-    /// sessions there may have opened in the wrong repository, so they do not count.
+    /// The repository on `machine` that the Task works in: its own when its Worktree is there, else
+    /// a clone of the repository the Task, or else its folder, used elsewhere, found among
+    /// `candidates`, at the same place under the home folder, or next to the candidates. Sessions
+    /// already on `machine` do not count, as some opened in the wrong repository.
     static func counterpart(for task: Record, on machine: Machine, among candidates: [String], in vault: Vault, library: Library) async -> String? {
+        if task.body.machine == machine.alias, let repo = task.body.repo { return repo }
         let near = Tree.nearest(library.vaults.flatMap { $0.all(.session) }, to: task, in: vault)
             .filter { Tree.rank($0, to: task, in: vault) < 2 }
-        guard !near.contains(where: { $0.body.task == task.id && $0.body.machine == machine.alias }),
-              let used = near.first(where: { $0.body.machine != machine.alias && $0.body.repo != nil }),
-              let repo = used.body.repo else { return nil }
-        let there = await origins(of: [repo], on: self.machine(used.body.machine))
+        let used = task.body.repo == nil ? near.first { $0.body.machine != machine.alias && $0.body.repo != nil }?.body : task.body
+        guard let from = used, let repo = from.repo else { return nil }
+        let there = await origins(of: [repo], on: self.machine(from.machine))
         guard let origin = there.origins[repo] else { return nil }
         let name = (repo as NSString).lastPathComponent
         let places = candidates + [Start.abbreviate(repo, home: there.home), "\(Start.parent(of: candidates))/\(name)"]
