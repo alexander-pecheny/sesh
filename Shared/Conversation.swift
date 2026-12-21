@@ -46,8 +46,27 @@ final class Conversation: ObservableObject {
         }
     }
 
-    /// What the user has picked and typed in a question card, by entry, until it is sent.
-    var answers: [String: (picked: [Int: Set<String>], typed: [Int: String])] = [:]
+    /// What the user has picked and typed in a question card, until it is sent.
+    struct Answer: Codable, Equatable {
+        var picked: [Int: Set<String>] = [:]
+        var typed: [Int: String] = [:]
+    }
+
+    private var answers: [String: Answer] = [:]
+    /// Reads and writes unsent text by key across restarts; nil where nothing keeps it.
+    var drafts: (read: (String) -> String, write: (String, String) -> Void)?
+
+    func draftAnswer(for entry: String) -> Answer {
+        if let answer = answers[entry] { return answer }
+        let text = drafts?.read("answer.\(entry)") ?? ""
+        return (try? JSONDecoder().decode(Answer.self, from: Data(text.utf8))) ?? Answer()
+    }
+
+    func saveDraftAnswer(_ answer: Answer, for entry: String) {
+        answers[entry] = answer
+        let data = answer == Answer() ? nil : try? JSONEncoder().encode(answer)
+        drafts?.write("answer.\(entry)", data.map { String(decoding: $0, as: UTF8.self) } ?? "")
+    }
 
     /// Where the entries come from: a live pane, or a Transcript copy in a Vault when the
     /// Agent session's machine is off.
@@ -510,7 +529,9 @@ final class Conversation: ObservableObject {
             return object
         }
         let data = (try? JSONSerialization.data(withJSONObject: json)) ?? Data("[]".utf8)
-        return await once(question) { await follower?.answer(String(decoding: data, as: UTF8.self), in: $0) }
+        let problem = await once(question) { await follower?.answer(String(decoding: data, as: UTF8.self), in: $0) }
+        if problem == nil { saveDraftAnswer(Answer(), for: question) }
+        return problem
     }
 
     func models() async -> Result<[AgentModel], FollowerLink.Problem> {

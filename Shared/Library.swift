@@ -182,6 +182,8 @@ final class Library: ObservableObject {
         conversation.draft = drafts[session.id] ?? ""
         conversation.links = vault(of: session.id)?.settings.body.links ?? []
         conversation.saveDraft = { [weak self] text in self?.saveDraft(text, for: session.id) }
+        conversation.drafts = ({ [weak self] key in self?.draft(for: "\(session.id).\(key)") ?? "" },
+                               { [weak self] key, text in self?.saveDraft(text, for: "\(session.id).\(key)") })
         conversation.stoppedAfterRefusal = { [weak self] in await self?.stoppedAfterRefusal(session) ?? false }
         if let folder = session.body.path {
             Task { [weak conversation] in

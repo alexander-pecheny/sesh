@@ -13,9 +13,9 @@ struct QuestionCard: View {
         self.entry = entry
         self.result = result
         self.conversation = conversation
-        let kept = conversation.answers[entry.id]
-        _picked = State(initialValue: kept?.picked ?? [:])
-        _typed = State(initialValue: kept?.typed ?? [:])
+        let kept = conversation.draftAnswer(for: entry.id)
+        _picked = State(initialValue: kept.picked)
+        _typed = State(initialValue: kept.typed)
     }
 
     private var questions: [SessionLog.Question] { entry.questions ?? [] }
@@ -58,8 +58,12 @@ struct QuestionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(flavour(.mantle), in: .rect(cornerRadius: Metric.corner))
         .overlay(RoundedRectangle(cornerRadius: Metric.corner).stroke(flavour(result == nil ? .mauve : .mantle).opacity(0.5)))
-        .onChange(of: picked) { conversation.answers[entry.id] = (picked, typed) }
-        .onChange(of: typed) { conversation.answers[entry.id] = (picked, typed) }
+        .onChange(of: picked) { keep() }
+        .onChange(of: typed) { keep() }
+    }
+
+    private func keep() {
+        conversation.saveDraftAnswer(.init(picked: picked, typed: typed), for: entry.id)
     }
 
     private func answered(_ text: String) -> some View {
