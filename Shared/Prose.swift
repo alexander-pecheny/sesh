@@ -84,7 +84,7 @@ struct Prose: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    class Coordinator: NSObject, NSTextViewDelegate {
         var shown = ""
         var text = ""
         var width: CGFloat?
@@ -132,8 +132,79 @@ struct Prose: NSViewRepresentable {
     }
 }
 
+/// A Markdown Document to read, in an AppKit scroll view of its own. In a SwiftUI one, every
+/// redraw of the window, such as a machine's status changing, moved the text a paragraph.
+struct ProseDocument: NSViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var openURL
+    let text: String
+    @Binding var scrolled: CGPoint
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let view = ReadingTextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.usesFindBar = true
+        view.drawsBackground = false
+        view.isVerticallyResizable = true
+        view.autoresizingMask = .width
+        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        view.textContainer?.widthTracksTextView = true
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.replaceLayoutManager(ChipLayout())
+        view.delegate = context.coordinator
+        scroll.documentView = view
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? ReadingTextView else { return }
+        context.coordinator.openURL = openURL
+        view.resized = { [weak view] in if let view { show(in: view, context.coordinator) } }
+        show(in: view, context.coordinator)
+        context.coordinator.memory.keep(scroll, in: $scrolled)
+    }
+
+    /// Renders the text again when it or the theme changes, or, for a table, the width its columns share.
+    private func show(in view: ReadingTextView, _ coordinator: Coordinator) {
+        let flavour: Catppuccin.Flavour = colorScheme == .dark ? .mocha : .latte
+        let tables = Cmark.hasTable(text)
+        let width = tables ? view.textContainer?.size.width : nil
+        let key = "\(colorScheme)\(width ?? 0)\(text)"
+        guard coordinator.shown != key else { return }
+        coordinator.shown = key
+        view.textStorage?.setAttributedString(Renderer(flavour: flavour, width: width).render(text))
+        view.tables = tables
+        view.linkTextAttributes = [.foregroundColor: NSColor(flavour(.blue)), .cursor: NSCursor.pointingHand]
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: Prose.Coordinator {
+        let memory = MainActor.assumeIsolated { ScrollMemory() }
+    }
+}
+
+/// Text centred in a column no wider than the reading measure, which a table's columns follow.
+private final class ReadingTextView: LinkTextView {
+    var resized: () -> Void = {}
+    private static let column: CGFloat = 820
+
+    override func setFrameSize(_ size: NSSize) {
+        let side = max(Metric.wide, (size.width - Self.column) / 2 + Metric.wide)
+        let changed = size.width != frame.width
+        textContainerInset = NSSize(width: side, height: Metric.wide)
+        super.setFrameSize(size)
+        if changed, tables { DispatchQueue.main.async { [weak self] in self?.resized() } }
+    }
+}
+
 /// A read-only text view whose links answer the pointer: a hand and an underline while over one.
-private final class LinkTextView: NSTextView {
+private class LinkTextView: NSTextView {
     private var lit: NSRange?
     var tables = false
 

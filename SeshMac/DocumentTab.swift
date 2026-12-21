@@ -51,14 +51,7 @@ struct DocumentTab: View {
                 } else if !document.markdown {
                     CodeView(text: document.text, language: path.map { ($0 as NSString).pathExtension }, scrolled: $document.scrolled)
                 } else {
-                ScrollView {
-                    Prose(text: document.text)
-                        .textSelection(.enabled)
-                        .padding(Metric.wide)
-                        .frame(maxWidth: 820, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                }
-                .keepsScroll($document.scrolled)
+                    ProseDocument(text: document.text, scrolled: $document.scrolled)
                 }
             }
         }
