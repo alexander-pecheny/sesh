@@ -421,14 +421,15 @@ fn blocks(rows: &[Row]) -> Vec<Block> {
     for row in rows {
         let text = row.text();
         let first = text.chars().next();
-        let lead = row.0.first().map(|span| span.style).unwrap_or_default();
+        let mut gap = row.0.iter().take_while(|span| span.text.trim().is_empty());
+        let coloured_gap = gap.any(|span| span.style.fg != Colour::Default);
         let output = text.trim_start().starts_with('⎿');
         let kind = if first.is_some_and(|c| !c.is_whitespace()) {
             Some(marked(row))
         } else if output {
             blocks.last().is_some_and(|block| block.kind == Kind::Reply).then_some(Kind::Other)
-        } else if row.indent() == 2 && lead.fg != Colour::Default {
-            // A running tool's marker blinks; while it is off, its cells keep their colour.
+        } else if row.indent() == 2 && coloured_gap {
+            // A running tool's marker blinks; while it is off, the space after it keeps its colour.
             Some(Kind::Tool)
         } else if after_blank && !text.trim().is_empty() && chrome(row) {
             Some(Kind::Other)

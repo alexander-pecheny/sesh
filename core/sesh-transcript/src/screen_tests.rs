@@ -211,3 +211,14 @@ fn a_session_whose_sign_in_expired_asks_to_sign_in() {
     assert_eq!(Login::read(screen), Some(Login::Expired));
     assert_eq!(Login::read(" Not logged in · Run /login\n Select login method:\n ❯ 1. Claude account\n   2. Console\n").map(|login| matches!(login, Login::Method(_))), Some(true), "the menu /login opens wins");
 }
+
+#[test]
+fn a_running_tool_stays_a_tool_while_its_marker_blinks_off() {
+    let grey = "\x1b[38;2;153;153;153m";
+    for gap in [format!("{grey}  "), format!(" {grey} ")] {
+        let ansi = screen("streaming").replace(&format!("{grey}  \x1b[0mRunning"), &format!("{gap}\x1b[0mRunning"));
+        let view = View::read(&ansi).unwrap();
+        let header = view.blocks.iter().find(|block| block.rows.iter().any(|row| row.text().contains("Running 1 shell command"))).unwrap();
+        assert_eq!(header.kind, Kind::Tool, "{gap:?}");
+    }
+}
