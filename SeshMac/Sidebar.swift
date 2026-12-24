@@ -52,10 +52,12 @@ struct Sidebar: View {
                 UnfiledSection(title: "On this Mac", items: library.unfiled[""] ?? [])
             }
             .background(TableFinder(table: table))
-            .onReceive(changes) { follow(with: proxy) }
+            .onReceive(changes) { table.settle() }
+            .onChange(of: library.selection, initial: true) { table.open() }
             .onReceive(NotificationCenter.default.publisher(for: .reveal)) { note in
                 guard let id = note.object as? String else { return }
                 revealed = id
+                table.scrolledByUser(for: 1)
                 Task {
                     // The folders it sits in unfold first.
                     try? await Task.sleep(for: .milliseconds(100))
@@ -143,17 +145,6 @@ struct Sidebar: View {
         Publishers.MergeMany([library.objectWillChange, table.reordering] + library.vaults.map(\.objectWillChange))
     }
 
-    /// Scrolls to the open Task if it is newly opened, or if a reorder takes it out of view; one
-    /// the user scrolled away from stays away.
-    private func follow(with proxy: ScrollViewProxy) {
-        let (opened, row, seen) = (library.selection, table.row, table.showsRow)
-        Task {
-            try? await Task.sleep(for: .milliseconds(100))
-            guard let id = library.selection, id != opened || (seen && table.row != row), !table.showsRow else { return }
-            withAnimation { proxy.scrollTo(id, anchor: .center) }
-        }
-    }
-
     /// The open Task, or in Select mode a click that picks a Task or puts it back, and a
     /// Shift-click that picks every Task shown from the last click on. Either click with Shift or
     /// Command starts Select mode from the open Task.
@@ -223,23 +214,86 @@ struct Sidebar: View {
     }
 }
 
-/// The table under the sidebar's List, which alone knows what rows are in view: SwiftUI's own
-/// visibility callbacks miss rows in a List on the Mac.
+/// Keeps the open Task in view of the List's table, which only the user's own scrolling may take it
+/// out of. SwiftUI's visibility callbacks miss rows in a List on the Mac, so this asks the table.
 @MainActor
 private final class SidebarTable {
-    weak var sibling: NSView?
+    weak var probe: NSView?
     let reordering = ObservableObjectPublisher()
+    private var pinned = true
+    private var live = false
+    private var quietUntil = Date.distantPast
+    private var watching: [Any] = []
 
     private var view: NSTableView? {
-        guard let sibling else { return nil }
-        return sequence(first: sibling, next: \.superview).lazy.compactMap(Self.table).first
+        guard let probe else { return nil }
+        return sequence(first: probe, next: \.superview).lazy.compactMap(Self.table).first
     }
 
-    var row: Int { view?.selectedRow ?? -1 }
+    func open() {
+        pinned = true
+        settle()
+    }
 
-    var showsRow: Bool {
-        guard let view, view.selectedRow >= 0 else { return false }
-        return view.rows(in: view.visibleRect).contains(view.selectedRow)
+    func settle() {
+        for delay in [0, 50, 300, 1000] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { self.check() }
+        }
+    }
+
+    func scrolledByUser(for seconds: Double = 0.3) {
+        quietUntil = max(quietUntil, .now + seconds)
+        DispatchQueue.main.async { self.check() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds - 0.05) { self.check() }
+    }
+
+    private func check() {
+        guard let view, view.selectedRow >= 0, let insets = view.enclosingScrollView?.contentInsets else { return }
+        let row = view.rect(ofRow: view.selectedRow)
+        var clear = view.visibleRect
+        clear.origin.y += insets.top
+        clear.size.height -= insets.top + insets.bottom
+        let shown = clear.contains(CGPoint(x: clear.midX, y: row.midY))
+        if shown || live || Date.now < quietUntil || NSEvent.pressedMouseButtons != 0 {
+            pinned = shown
+        } else if pinned {
+            view.scrollToVisible(CGRect(x: row.minX, y: row.minY - insets.top, width: row.width, height: row.height + insets.top + insets.bottom))
+        }
+    }
+
+    func attach() {
+        guard watching.isEmpty else { return }
+        guard let view, let scroll = view.enclosingScrollView else {
+            return DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.attach() }
+        }
+        let center = NotificationCenter.default
+        scroll.contentView.postsBoundsChangedNotifications = true
+        view.postsFrameChangedNotifications = true
+        watching = [
+            center.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { _ in
+                MainActor.assumeIsolated { self.check() }
+            },
+            center.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main) { _ in
+                MainActor.assumeIsolated { self.check() }
+            },
+            center.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main) { _ in
+                MainActor.assumeIsolated { self.live = true }
+            },
+            center.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    self.live = false
+                    self.scrolledByUser()
+                }
+            },
+            NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown]) { [weak scroll] event in
+                MainActor.assumeIsolated {
+                    guard let scroll, let window = scroll.window, event.window === window else { return }
+                    let over = scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil))
+                    if event.type == .scrollWheel ? over : window.firstResponder === scroll.documentView { self.scrolledByUser() }
+                }
+                return event
+            } as Any,
+        ]
     }
 
     private static func table(in view: NSView) -> NSTableView? {
@@ -250,9 +304,15 @@ private final class SidebarTable {
 private struct TableFinder: NSViewRepresentable {
     let table: SidebarTable
 
+    final class Probe: NSView {
+        var moved: () -> Void = {}
+        override func viewDidMoveToWindow() { if window != nil { moved() } }
+    }
+
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        table.sibling = view
+        let view = Probe()
+        table.probe = view
+        view.moved = { [table] in table.attach() }
         return view
     }
 
