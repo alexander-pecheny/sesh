@@ -428,8 +428,8 @@ fn blocks(rows: &[Row]) -> Vec<Block> {
             Some(marked(row))
         } else if output {
             blocks.last().is_some_and(|block| block.kind == Kind::Reply).then_some(Kind::Other)
-        } else if row.indent() == 2 && coloured_gap {
-            // A running tool's marker blinks; while it is off, the space after it keeps its colour.
+        } else if row.indent() == 2 && (coloured_gap || after_blank && running(row)) {
+            // A running tool's marker blinks; while it is off, only the header's shape may be left.
             Some(Kind::Tool)
         } else if after_blank && !text.trim().is_empty() && chrome(row) {
             Some(Kind::Other)
@@ -476,7 +476,7 @@ fn marked(row: &Row) -> Kind {
         return Kind::Reply;
     }
     let after = row.skip(2);
-    if after.first_style().is_some_and(|style| style.bold) || summary(&after.text()) {
+    if after.first_style().is_some_and(|style| style.bold) || summary(&after.text()) || running(row) {
         Kind::Tool
     } else {
         Kind::Other
@@ -494,6 +494,13 @@ fn chrome(row: &Row) -> bool {
 fn summary(text: &str) -> bool {
     let words: Vec<&str> = text.split_whitespace().take(2).collect();
     words.len() == 2 && words[1].chars().all(|c| c.is_ascii_digit())
+}
+
+/// A running tool group's header, such as "Searching for **1** pattern, running **1** shell
+/// command…": a bold count, and an ellipsis at the end.
+fn running(row: &Row) -> bool {
+    let count = |span: &Span| span.style.bold && span.text.trim().parse::<u32>().is_ok();
+    row.text().trim_end().ends_with('…') && row.0.iter().any(count)
 }
 
 // MARK: Markdown from the screen

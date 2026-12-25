@@ -215,10 +215,22 @@ fn a_session_whose_sign_in_expired_asks_to_sign_in() {
 #[test]
 fn a_running_tool_stays_a_tool_while_its_marker_blinks_off() {
     let grey = "\x1b[38;2;153;153;153m";
-    for gap in [format!("{grey}  "), format!(" {grey} ")] {
+    for gap in [format!("{grey}  "), format!(" {grey} "), "  ".to_string()] {
         let ansi = screen("streaming").replace(&format!("{grey}  \x1b[0mRunning"), &format!("{gap}\x1b[0mRunning"));
         let view = View::read(&ansi).unwrap();
         let header = view.blocks.iter().find(|block| block.rows.iter().any(|row| row.text().contains("Running 1 shell command"))).unwrap();
         assert_eq!(header.kind, Kind::Tool, "{gap:?}");
+    }
+}
+
+#[test]
+fn a_running_search_header_is_a_tool_with_its_marker_on_or_off() {
+    let grey = "\x1b[38;2;168;168;168m";
+    let header = "Searching for \x1b[0m\x1b[1m1 \x1b[0mpattern, running \x1b[0m\x1b[1m1 \x1b[0mshell command…";
+    for lead in [format!("{grey}●\x1b[0m "), "  ".to_string()] {
+        let ansi = screen("streaming").replace("\x1b[0m\x1b[38;2;153;153;153m  \x1b[0mRunning \x1b[0m\x1b[1m1 \x1b[0mshell command…", &format!("\x1b[0m{lead}{header}"));
+        let view = View::read(&ansi).unwrap();
+        let block = view.blocks.iter().find(|block| block.rows.iter().any(|row| row.text().contains("Searching for 1"))).unwrap();
+        assert_eq!(block.kind, Kind::Tool, "{lead:?}");
     }
 }
