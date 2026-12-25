@@ -16,6 +16,8 @@ const TOOL_DELAY: Duration = Duration::from_millis(500);
 const GRACE: Duration = Duration::from_secs(3);
 /// Enough of an item's words to tell it from other entries.
 const PROBE: usize = 60;
+/// Enough of a delivered reply's words that a block starting with them is that reply.
+const WHOLE: usize = 20;
 /// How many entries' words are kept to recognise what the Transcript holds.
 const CORPUS: usize = 400;
 /// How long an Agent may sit idle with a message it was given and never showed (ADR 0015).
@@ -111,6 +113,13 @@ fn covers(held: &str, shown: &str) -> bool {
     !probe.is_empty() && held.starts_with(probe)
 }
 
+/// Whether `shown` is the reply `held` with more rows read into it. The Transcript holds a
+/// reply only once Claude has finished it, so whatever follows is something else on the screen,
+/// such as a tool's header that the screen reader took for words.
+fn extends(held: &str, shown: &str) -> bool {
+    held.chars().count() >= WHOLE && shown.starts_with(held)
+}
+
 /// The words of what the Transcript holds, by kind, newest last.
 #[derive(Default)]
 struct Corpus {
@@ -158,7 +167,7 @@ impl Corpus {
             let probe = probe(&shown);
             return !probe.is_empty() && list.iter().any(|held| held.contains(probe));
         }
-        list.iter().any(|held| covers(held, &shown))
+        list.iter().any(|held| covers(held, &shown) || block.kind == Kind::Reply && extends(held, &shown))
     }
 }
 
@@ -251,7 +260,7 @@ impl Reconciler {
             _ => return None,
         };
         let kind = if entry.kind == "text" { Kind::Reply } else { Kind::Tool };
-        let at = self.items.iter().position(|item| item.kind == kind && covers(&held, &item.words))?;
+        let at = self.items.iter().position(|item| item.kind == kind && (covers(&held, &item.words) || kind == Kind::Reply && extends(&held, &item.words)))?;
         let replaced = shown(&self.items[at], now).then(|| self.items[at].id.clone());
         self.items.drain(..=at);
         replaced
