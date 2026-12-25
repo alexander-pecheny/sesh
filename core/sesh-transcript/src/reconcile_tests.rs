@@ -391,3 +391,30 @@ fn a_session_read_again_by_a_new_reader_drops_its_rows_and_starts_afresh() {
     assert_eq!((writer.reader(), writer.cursor()), (Some("2"), None));
     assert_eq!(rows, ["new.0", "new.1"]);
 }
+
+#[test]
+fn a_short_delivered_reply_with_rows_misread_into_it_shows_once() {
+    let now = Instant::now();
+    let reply_text = "Both are supported. Now the build and the sync to the preview.";
+    let glued = format!("{reply_text}\n\n  Running cd /home/pecheny/.sesh/worktrees/rating-site/pech…");
+    let mut live = Reconciler::default();
+    live.deliver(&said("text", reply_text), now);
+    live.see(reply(&glued), now);
+    assert!(items(&live, now).is_empty(), "the Transcript holds this reply");
+
+    let mut live = Reconciler::default();
+    live.see(reply(&glued), now);
+    let id = items(&live, now)[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(live.deliver(&said("text", reply_text), now), Some(id));
+    live.see(reply(&glued), now);
+    assert!(items(&live, now).is_empty(), "the delivered reply replaced the item read with extra rows");
+}
+
+#[test]
+fn a_new_reply_that_starts_like_a_short_delivered_one_still_shows() {
+    let now = Instant::now();
+    let mut live = Reconciler::default();
+    live.deliver(&said("text", "Yes."), now);
+    live.see(reply("Yesterday the build broke twice."), now);
+    assert_eq!(items(&live, now).len(), 1);
+}
