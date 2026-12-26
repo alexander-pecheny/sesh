@@ -12,6 +12,8 @@ private final class Scripted: Runner {
     var talks = false
     var online = true
     private(set) var written: [String] = []
+    /// Sends a line down the stream held open.
+    private(set) var say: (String) -> Void = { _ in }
     private(set) lazy var follower = FollowerLink(self, pause: .milliseconds(1), online: { [unowned self] in online })
 
     init(_ scripts: [(lines: [String], status: Int32)]) { self.scripts = scripts }
@@ -24,6 +26,7 @@ private final class Scripted: Runner {
     func stream(_ command: String, line: @escaping (String) -> Void) async -> Ran {
         commands.append(command)
         streams += 1
+        say = line
         guard !scripts.isEmpty else {
             while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
             return Ran(status: -1, out: "", err: "cancelled")
@@ -90,6 +93,48 @@ final class FollowerLinkTests: XCTestCase {
         XCTAssertTrue(machine.commands.allSatisfy { $0.hasSuffix("attach --sessions") }, "\(machine.commands)")
         XCTAssertTrue(machine.written.contains { $0.contains("w1:p1") && $0.contains("\"since\":7") }, "\(machine.written)")
         XCTAssertTrue(machine.written.contains { $0.contains("unwatch") && $0.contains("w1:p2") }, "\(machine.written)")
+    }
+
+    /// The session on screen is asked for with the stream itself and the rest wait for it. They
+    /// then take turns, each its newest items before any gets more; one that comes on screen
+    /// between its turns gets all it lacks at once.
+    func testTheSessionOnScreenCatchesUpFirstAndTheRestTakeTurns() async {
+        let machine = Scripted([])
+        machine.talks = true
+        let sessions = (1...6).map { "w1:p\($0)" }
+        var shown = "w1:p6"
+        let watching = sessions.map { session in
+            Task { await machine.follower.watch(session, from: { 0 }, onScreen: { shown == session }, line: { _ in }, problem: { XCTFail($0) }) }
+        }
+        for _ in 0..<1000 where machine.streams < 1 { try? await Task.sleep(for: .milliseconds(1)) }
+        /// What was asked since the last look, as "watch p1".
+        var looked = 0
+        func asked() -> [String] {
+            defer { looked = machine.written.count }
+            return machine.written[looked...].compactMap { text in
+                let request = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+                guard let op = request?["op"] as? String, let session = request?["session"] as? String else { return nil }
+                return "\(op) \(session.dropFirst(3))" + (request?["all"] as? Bool == true ? " all" : "")
+            }
+        }
+        func say(_ kind: String, _ session: String) { machine.say(#"{"t":"\#(kind)","session":"w1:\#(session)"}"#) }
+        XCTAssertTrue(machine.commands[0].hasSuffix("attach --sessions --watch 'w1:p6:0'"), "\(machine.commands)")
+        XCTAssertEqual(asked(), [], "nothing goes ahead of the one on screen")
+        say("synced", "p6")
+        XCTAssertEqual(asked(), ["watch p1", "watch p2", "watch p3", "watch p4"])
+        say("more", "p1")
+        XCTAssertEqual(asked(), ["watch p5"], "the newest of each before more of any")
+        say("more", "p2")
+        XCTAssertEqual(asked(), ["more p1"])
+        shown = "w1:p2"
+        machine.follower.hurry("w1:p2")
+        XCTAssertEqual(asked(), ["more p2 all"])
+        say("more", "p3")
+        XCTAssertEqual(asked(), [], "the rest wait for the one on screen")
+        say("synced", "p2")
+        XCTAssertEqual(asked(), ["more p3"])
+        watching.forEach { $0.cancel() }
+        for task in watching { await task.value }
     }
 
     func testTheFollowersErrorsSurfaceAndAStaleHelperIsRefused() async {

@@ -22,7 +22,10 @@ sequence number, so a reconnect resumes from the last number seen.
 
 Both devices run their streams over mosh pipes, which carry stdin, so one `attach --sessions`
 per machine also carries a `watch` or `unwatch` line for each session the device opens or
-leaves. A stream that cannot be written to, as over plain ssh from the phone, names what it
+leaves. A stream that comes back asks for the session on screen in its own command, so that
+session's items come before anything else. The summaries of every session come next. The other
+watched sessions then take turns, a few at once: each gets its newest ten items, then each its
+next batch. One that comes on screen meanwhile gets all it lacks at once. A stream that cannot be written to, as over plain ssh from the phone, names what it
 wants on `attach`'s command line instead: `--watch KEY:SEQ` for each session it shows, from
 the last item it has, so opening another session starts another `attach`. Earlier pages come
 through a one-shot `page`. The

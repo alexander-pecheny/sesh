@@ -178,6 +178,10 @@ struct SessionLog {
     var earlier = false
     /// Whether the follower is still sending what changed while this device was away.
     var syncing = false
+    /// Whether the newest items are in and older ones are still on their way, newest first.
+    private(set) var filling = false
+    /// The last number stamped while older items are still to come, which is no place to resume from yet.
+    private var ahead: Int?
     /// How many times the follower has said hello, once for each attach.
     private(set) var hellos = 0
     var problem: String?
@@ -245,6 +249,8 @@ struct SessionLog {
     /// connection serves many watches and an item sent to an earlier one may be stale by now.
     mutating func attach() {
         syncing = true
+        filling = false
+        ahead = nil
         fresh = []
     }
 
@@ -270,7 +276,7 @@ struct SessionLog {
             if (line.protocol ?? 0) >= Self.follower { fresh = [] } else { earlier = (line.protocol ?? 0) >= Self.paging }
         case "item":
             guard let item = try? decoder.decode(Item.self, from: data) else { return }
-            seq = max(seq, item.seq)
+            if let held = ahead { ahead = max(held, item.seq) } else { seq = max(seq, item.seq) }
             fresh.insert(item.id)
             local.remove(item.id)
             if item.gone { items[item.id] = nil } else { put(item, now: now) }
@@ -288,9 +294,17 @@ struct SessionLog {
             seq = line.seq ?? seq
             loaded = true
             syncing = false
+            filling = true
             earlier = !items.isEmpty
             rebuild()
-        case "synced": syncing = false
+        case "latest":
+            filling = true
+            ahead = seq
+        case "synced":
+            syncing = false
+            filling = false
+            seq = max(seq, line.seq ?? 0, ahead ?? 0)
+            ahead = nil
         case "entry":
             guard let entry = try? decoder.decode(Entry.self, from: data) else { return }
             if let replaced = line.replaces, let live = items[replaced], !live.final {

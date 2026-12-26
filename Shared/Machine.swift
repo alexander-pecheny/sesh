@@ -150,6 +150,7 @@ final class Machine: Runner, Identifiable, Hashable {
     /// Lets go of every Host's connection, as after sleep, when its socket may be dead; the next
     /// command dials again, and mosh pipes carry on by themselves.
     static func redial() {
+        FollowerLink.log.notice("woke, every connection dials again")
         known.values.forEach { $0.link?.close(); $0.link?.resume() }
     }
     #else

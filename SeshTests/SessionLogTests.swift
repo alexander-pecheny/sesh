@@ -168,6 +168,24 @@ final class SessionLogTests: XCTestCase {
         XCTAssertEqual(reopened.hellos, 1)
     }
 
+    /// A long catch-up shows its newest items before the older ones are in, and only its end moves
+    /// the number a reconnect resumes from, or a drop between them would leave a hole.
+    func testTheNewestItemsOfACatchUpComeFirst() {
+        var log = SessionLog()
+        [hello, item("a", ord: 1, seq: 5, text: "a")].forEach { log.feed($0) }
+        log.attach()
+        [item("c", ord: 3, seq: 5, text: "c"), #"{"t":"latest","session":"w1:p1"}"#].forEach { log.feed($0) }
+        XCTAssertTrue(log.filling)
+        XCTAssertEqual(texts(log), ["a", "c"])
+        XCTAssertEqual(log.seq, 5)
+        log.feed(item("d", ord: 4, seq: 12, text: "d"))
+        XCTAssertEqual(log.seq, 5, "one written meanwhile does not move it either")
+        [item("b", ord: 2, seq: 5, text: "b"), #"{"t":"synced","session":"w1:p1","seq":9}"#].forEach { log.feed($0) }
+        XCTAssertFalse(log.filling)
+        XCTAssertEqual(texts(log), ["a", "b", "c", "d"])
+        XCTAssertEqual(log.seq, 12)
+    }
+
     func testAnUnknownProtocolIsAProblem() {
         var log = SessionLog()
         log.feed(hello)

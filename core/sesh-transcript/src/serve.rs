@@ -37,6 +37,10 @@ const PING: Duration = Duration::from_secs(30);
 const FIRST: usize = 200;
 /// Items a device gets when it opens a session.
 const OPENING: usize = 80;
+/// The newest of them, sent ahead of the rest for the device to show at once.
+const LATEST: usize = 10;
+/// The older ones a device takes at a time when it catches up on many sessions in turn.
+const BATCH: usize = 20;
 const START_WAIT: Duration = Duration::from_secs(3);
 /// How long a follower asked to leave gives the acts it took to be played and answered.
 const LEAVE_WAIT: Duration = Duration::from_secs(5);
@@ -605,12 +609,24 @@ struct Client {
     summaries: i64,
     all: bool,
     watched: HashMap<String, i64>,
+    rest: HashMap<String, Rest>,
     pinged: Instant,
     done_asking: bool,
     /// Replies to this device's acts, as their threads finish them.
     replies: (mpsc::Sender<Value>, mpsc::Receiver<Value>),
     /// The Vaults this device follows over the same connection, by the folder it named.
     vaults: HashMap<String, FollowedVault>,
+}
+
+/// What a watch has still to send, by id, so an item rewritten meanwhile goes as it is now.
+struct Rest {
+    /// The newest last.
+    ids: Vec<String>,
+    /// The number items carry when they go out of order to a device that resumes: none may move
+    /// it past one still to come, or a drop between them would lose it; `synced` moves it.
+    clamp: Option<i64>,
+    seen: i64,
+    took: Duration,
 }
 
 /// A Vault a device follows: its records after the last number it has.
@@ -623,7 +639,7 @@ struct FollowedVault {
 
 impl Client {
     fn new(stream: UnixStream) -> Self {
-        Client { stream, read: Vec::new(), write: Vec::new(), open: true, summaries: 0, all: false, watched: HashMap::new(), pinged: Instant::now(), done_asking: false, replies: mpsc::channel(), vaults: HashMap::new() }
+        Client { stream, read: Vec::new(), write: Vec::new(), open: true, summaries: 0, all: false, watched: HashMap::new(), rest: HashMap::new(), pinged: Instant::now(), done_asking: false, replies: mpsc::channel(), vaults: HashMap::new() }
     }
 
     fn send(&mut self, line: &Value) {
@@ -688,29 +704,43 @@ impl Client {
                     summary["session"] = session.clone().into();
                     self.send(&summary);
                 }
+                let asked = Instant::now();
                 let since = request["since"].as_i64().unwrap_or(0);
                 // After a long gap the newest items come first and the device pages back for the rest.
                 let resumes = since > 0
                     && (machine.log.base()?..=machine.log.head()?).contains(&since)
                     && machine.log.count_since(&session, since, OPENING + 1)? <= OPENING;
-                if resumes {
-                    let mut seen = since;
-                    for line in machine.log.items_since(&session, since)? {
-                        seen = line["seq"].as_i64().unwrap_or(seen);
-                        self.send(&line);
-                    }
-                    self.watched.insert(session.clone(), seen);
+                let (mut lines, seen) = if resumes {
+                    let lines = machine.log.items_since(&session, since)?;
+                    let seen = lines.last().and_then(|line| line["seq"].as_i64()).unwrap_or(since);
+                    (lines, seen)
                 } else {
-                    let head = machine.log.head()?;
-                    for line in machine.log.last(&session, OPENING)? {
-                        self.send(&line);
-                    }
-                    self.send(&json!({"t": "opened", "session": session, "seq": head}));
-                    self.watched.insert(session.clone(), head);
+                    (machine.log.last(&session, OPENING)?, machine.log.head()?)
+                };
+                let clamp = (resumes && lines.len() > LATEST).then_some(since);
+                if lines.len() > LATEST {
+                    lines.sort_by_key(|line| (line["gone"] == true, std::cmp::Reverse(line["ord"].as_i64())));
                 }
-                self.send(&json!({"t": "synced", "session": session}));
+                let older = lines.split_off(lines.len().min(LATEST));
+                for line in &mut lines {
+                    clamp.inspect(|since| line["seq"] = (*since).into());
+                    self.send(line);
+                }
+                if !resumes {
+                    self.send(&json!({"t": "opened", "session": session, "seq": seen}));
+                } else if clamp.is_some() {
+                    self.send(&json!({"t": "latest", "session": session}));
+                }
+                self.watched.insert(session.clone(), seen);
+                let ids = older.iter().rev().filter_map(|line| line["id"].as_str().map(str::to_string)).collect();
+                self.rest.insert(session.clone(), Rest { ids, clamp, seen, took: asked.elapsed() });
+                self.more(machine, &session, if request["batch"] == true { 0 } else { OPENING })?;
             }
-            "unwatch" => drop(self.watched.remove(&session)),
+            "more" => self.more(machine, &session, if request["all"] == true { OPENING } else { BATCH })?,
+            "unwatch" => {
+                self.watched.remove(&session);
+                self.rest.remove(&session);
+            }
             "vault" => {
                 let dir = request["dir"].as_str().unwrap_or_default().to_string();
                 match crate::vault::Vault::open(expand(&dir), false) {
@@ -731,6 +761,25 @@ impl Client {
             op if crate::act::OPS.contains(&op) => machine.act(&session, request.clone(), self.replies.0.clone()),
             "transcripts" | "store" => machine.copy(request.clone(), self.replies.0.clone()),
             other => return Err(format!("unknown op {other:?}")),
+        }
+        Ok(())
+    }
+
+    /// The next `count` of the items a watch has still to send, then `more`, or `synced` after the last.
+    fn more(&mut self, machine: &Machine, session: &str, count: usize) -> Result<()> {
+        let asked = Instant::now();
+        let Some(mut rest) = self.rest.remove(session) else { return Ok(()) };
+        for id in rest.ids.split_off(rest.ids.len().saturating_sub(count)).iter().rev() {
+            let Some(mut line) = machine.log.item(session, id)? else { continue };
+            rest.clamp.inspect(|since| line["seq"] = (*since).into());
+            self.send(&line);
+        }
+        rest.took += asked.elapsed();
+        if rest.ids.is_empty() {
+            self.send(&json!({"t": "synced", "session": session, "seq": rest.seen, "ms": rest.took.as_millis() as u64}));
+        } else {
+            self.send(&json!({"t": "more", "session": session}));
+            self.rest.insert(session.to_string(), rest);
         }
         Ok(())
     }
@@ -1138,17 +1187,58 @@ mod tests {
         let watch = |machine: &mut Machine| {
             let mut client = Client::new(UnixStream::pair().unwrap().0);
             client.request(machine, &json!({"op": "watch", "session": "w1:p1", "since": held})).unwrap();
-            let lines: Vec<Value> = String::from_utf8(client.write).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-            lines.iter().map(|line| line["t"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+            String::from_utf8(client.write).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect::<Vec<Value>>()
         };
         put(&machine.log, 1, 2);
         let short = watch(&mut machine);
-        put(&machine.log, 3, OPENING);
+        put(&machine.log, 3, 20);
+        let resumed = watch(&mut machine);
+        let resumed_to = machine.log.head().unwrap();
+        put(&machine.log, 23, OPENING);
         let long = watch(&mut machine);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(short, ["item", "item", "synced"]);
+        let kinds = |lines: &[Value]| lines.iter().map(|line| line["t"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let ids = |lines: &[Value]| lines.iter().filter_map(|line| line["id"].as_str().map(str::to_string)).collect::<Vec<_>>();
+        let newest_first = |from: usize, to: usize| (from..=to).rev().map(|n| format!("i{n}")).collect::<Vec<_>>();
+        assert_eq!(kinds(&short), ["item", "item", "synced"]);
+        assert_eq!(ids(&short), ["i1", "i2"]);
+        assert_eq!(resumed[LATEST]["t"], "latest");
+        assert_eq!(ids(&resumed), newest_first(1, 22));
+        assert!(resumed.iter().filter(|line| line["t"] == "item").all(|line| line["seq"] == held), "a drop midway resumes from the start");
+        assert_eq!(resumed.last().unwrap()["seq"], resumed_to);
         assert_eq!(long.len(), OPENING + 2);
-        assert_eq!(long[OPENING..], ["opened", "synced"]);
+        assert_eq!(long[LATEST]["t"], "opened");
+        assert_eq!(ids(&long), newest_first(23, 22 + OPENING));
+        assert_eq!(long.last().unwrap()["t"], "synced");
+    }
+
+    #[test]
+    fn a_session_caught_up_in_batches_sends_each_item_once_and_as_it_is_now() {
+        let dir = std::env::temp_dir().join(format!("sesh-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut machine = Machine::new(Log::open(&dir.join("sessions.db")).unwrap(), Shared(Rc::new(RefCell::new(Quiet))));
+        let put = |log: &Log, n: usize, text: &str| log.put_item("w1:p1", &format!("i{n}"), None, true, None, &json!({"kind": "text", "text": text})).unwrap();
+        put(&machine.log, 0, "old");
+        let held = machine.log.head().unwrap();
+        (1..=40).for_each(|n| put(&machine.log, n, "old"));
+        let mut client = Client::new(UnixStream::pair().unwrap().0);
+        let mut ask = |machine: &mut Machine, request: Value| {
+            client.request(machine, &request).unwrap();
+            String::from_utf8(std::mem::take(&mut client.write)).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect::<Vec<Value>>()
+        };
+        let first = ask(&mut machine, json!({"op": "watch", "session": "w1:p1", "since": held, "batch": true}));
+        put(&machine.log, 30, "new");
+        let second = ask(&mut machine, json!({"op": "more", "session": "w1:p1"}));
+        let last = ask(&mut machine, json!({"op": "more", "session": "w1:p1", "all": true}));
+        let after = ask(&mut machine, json!({"op": "more", "session": "w1:p1"}));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let ids = |lines: &[Value]| lines.iter().filter_map(|line| line["id"].as_str().map(str::to_string)).collect::<Vec<_>>();
+        let newest_first = |from: usize, to: usize| (from..=to).rev().map(|n| format!("i{n}")).collect::<Vec<_>>();
+        assert_eq!((ids(&first), &first.last().unwrap()["t"]), (newest_first(31, 40), &json!("more")));
+        assert_eq!((ids(&second), &second.last().unwrap()["t"]), (newest_first(11, 30), &json!("more")));
+        assert_eq!(second[0]["entry"]["text"], "new");
+        assert_eq!((ids(&last), &last.last().unwrap()["t"]), (newest_first(1, 10), &json!("synced")));
+        assert!(after.is_empty());
     }
 
     #[test]
