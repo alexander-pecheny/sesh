@@ -26,6 +26,23 @@ final class FollowerLink {
     private var summaries: (online: (Bool) -> Void, line: (String) -> Void)?
     private var watchers: [String: Watcher] = [:]
     private var vaults: [String: VaultWatcher] = [:]
+    /// The sessions waiting for a turn to catch up, `atOnce` at a time, so one that comes on
+    /// screen never queues behind more than a few batches of the others.
+    private var waiting: [String] = []
+    private var catching: [String: CatchUp] = [:]
+    /// The sessions the stream's own command asks for, which are answered before any summary.
+    private var leading: Set<String> = []
+    private static let atOnce = 4
+    /// How long a turn may hold up the others.
+    private static let patient = Duration.seconds(3)
+
+    /// How far a session's catch-up has come, and what it has cost, for the log.
+    private struct CatchUp {
+        let asked = ContinuousClock.now
+        var turns = 0, asking = false, slow = false
+        var lines = 0, bytes = 0
+        var first: Duration?, latest: Duration?
+    }
 
     private struct VaultWatcher {
         let from: () -> Int
@@ -35,6 +52,7 @@ final class FollowerLink {
 
     private struct Watcher {
         let from: () -> Int
+        let onScreen: () -> Bool
         let attaching: () -> Void
         let line: (String) -> Void
         let problem: (String) -> Void
@@ -43,6 +61,8 @@ final class FollowerLink {
     private struct Routed: Decodable {
         let session: String?
         let vault: String?
+        let t: String
+        let ms: Int?
     }
 
     init(_ machine: Runner, pause: Duration = .seconds(2), online: @escaping () -> Bool = Reachability.online) {
@@ -72,14 +92,18 @@ final class FollowerLink {
 
     /// One session's Session log, its items from the last number `seq` says is held.
     /// `attaching` is told each time, the first included, before the follower is asked again.
-    func watch(_ session: String, from seq: @escaping () -> Int, attaching: @escaping () -> Void = {},
+    /// One that is `onScreen` is asked for ahead of the others.
+    func watch(_ session: String, from seq: @escaping () -> Int, onScreen: @escaping () -> Bool = { false }, attaching: @escaping () -> Void = {},
                line: @escaping (String) -> Void, problem: @escaping (String) -> Void) async {
         if machine.talks {
-            let watcher = Watcher(from: seq, attaching: attaching, line: line, problem: problem)
-            watchers[session] = watcher
-            ask.map { ask in Self.watch(session, with: watcher, over: ask) }
+            watchers[session] = Watcher(from: seq, onScreen: onScreen, attaching: attaching, line: line, problem: problem)
+            waiting.append(session)
+            if onScreen() { hurry(session) } else { catchUpNext() }
             await member()
             watchers[session] = nil
+            waiting.removeAll { $0 == session }
+            catching[session] = nil
+            catchUpNext()
             ask?(Self.request(["op": "unwatch", "session": session]))
             return
         }
@@ -222,13 +246,85 @@ final class FollowerLink {
         await stopping.value
     }
 
+    /// Asks at once for a session that came on screen, or for the rest of it, if it is not all here.
+    func hurry(_ session: String) {
+        Self.log.notice("\(session, privacy: .public) on screen, stream \(self.ask == nil ? "down" : "up", privacy: .public)")
+        if waiting.contains(session) { catchUp(session) }
+    }
+
+    /// Gives the sessions their turns: each its newest items first, then each its next batch, and so on.
+    private func catchUpNext() {
+        while ask != nil, let next = waiting.first {
+            let busy = catching.filter { $0.value.asking && !$0.value.slow }.keys
+            guard busy.count < Self.atOnce, !busy.contains(where: { watchers[$0]?.onScreen() == true }) else { return }
+            catchUp(next)
+        }
+    }
+
+    /// A session's turn: the whole of what it lacks when on screen, else a batch of it.
+    private func catchUp(_ session: String) {
+        waiting.removeAll { $0 == session }
+        guard let ask, let watcher = watchers[session] else { return }
+        let whole = watcher.onScreen()
+        var progress = catching[session] ?? CatchUp()
+        progress.turns += 1
+        (progress.asking, progress.slow) = (true, false)
+        catching[session] = progress
+        if progress.turns > 1 {
+            ask(Self.request(["op": "more", "session": session, "all": whole]))
+        } else {
+            Self.log.notice("\(session, privacy: .public) asked for from \(watcher.from()), \(self.catching.count - 1) under way, \(self.waiting.count) waiting")
+            watcher.attaching()
+            if leading.remove(session) == nil {
+                ask(Self.request(["op": "watch", "session": session, "since": watcher.from(), "batch": !whole]))
+            }
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.patient)
+            guard let self, let now = catching[session], now.asked == progress.asked, now.turns == progress.turns else { return }
+            catching[session]?.slow = true
+            catchUpNext()
+        }
+    }
+
+    /// Counts a line of a session's catch-up, gives the next its turn after a batch, and logs
+    /// where the time went once it is all here.
+    private func note(_ routed: Routed, _ session: String, bytes: Int) {
+        guard var progress = catching[session] else { return }
+        let took = ContinuousClock.now - progress.asked
+        progress.lines += 1
+        progress.bytes += bytes
+        progress.first = progress.first ?? took
+        if ["opened", "latest", "synced"].contains(routed.t) { progress.latest = progress.latest ?? took }
+        if routed.t == "more" { progress.asking = false }
+        catching[session] = progress
+        if routed.t == "more" {
+            waiting.append(session)
+            if watchers[session]?.onScreen() == true { catchUp(session) }
+            catchUpNext()
+        } else if routed.t == "synced", let first = progress.first, let latest = progress.latest {
+            Self.log.notice("\(session, privacy: .public) caught up: first line \(first, privacy: .public), newest \(latest, privacy: .public), all \(took, privacy: .public) in \(progress.turns) turns, helper \(routed.ms ?? -1) ms, \(progress.lines) lines, \(progress.bytes) bytes")
+            catching[session] = nil
+            catchUpNext()
+        }
+    }
+
     /// The hub's stream, which asks again for every watched session each time it comes back.
     private func carry() async {
-        await keep({ "\(Helper.path) attach --sessions" }, opened: { [weak self] ask in
+        await keep({ [weak self] in
+            let shown = self?.watchers.filter { $0.value.onScreen() } ?? [:]
+            self?.leading = Set(shown.keys)
+            return "\(Helper.path) attach --sessions" + shown.map { " --watch \(quote("\($0):\($1.from())"))" }.sorted().joined()
+        }, opened: { [weak self] ask in
             guard let self else { return }
             self.ask = ask
-            for (session, watcher) in watchers { Self.watch(session, with: watcher, over: ask) }
+            catching = [:]
+            waiting = watchers.keys.sorted()
+            for session in leading where watchers[session] == nil { ask(Self.request(["op": "unwatch", "session": session])) }
+            for (session, watcher) in watchers where watcher.onScreen() || leading.contains(session) { catchUp(session) }
+            leading = []
             for (folder, watcher) in vaults { Self.follow(folder, with: watcher, over: ask) }
+            catchUpNext()
         }, hello: { [weak self] in
             self?.summaries?.online(true)
             self?.vaults.values.forEach { $0.online(true) }
@@ -241,11 +337,6 @@ final class FollowerLink {
             if ended.status > 0, !ended.lost, !ended.problem.isEmpty { self?.watchers.values.forEach { $0.problem(ended.problem) } }
             return false
         }
-    }
-
-    private static func watch(_ session: String, with watcher: Watcher, over ask: (String) -> Void) {
-        watcher.attaching()
-        ask(request(["op": "watch", "session": session, "since": watcher.from()]))
     }
 
     private static func follow(_ folder: String, with watcher: VaultWatcher, over ask: (String) -> Void) {
@@ -263,8 +354,9 @@ final class FollowerLink {
         }
         summaries?.line(text)
         if text.contains(#""t":"hello""#) { return watchers.values.forEach { $0.line(text) } }
-        guard let session = (try? JSONDecoder().decode(Routed.self, from: Data(text.utf8)))?.session else { return }
+        guard let routed = try? JSONDecoder().decode(Routed.self, from: Data(text.utf8)), let session = routed.session else { return }
         watchers[session]?.line(text)
+        note(routed, session, bytes: text.utf8.count)
     }
 
     /// Runs `command` again after every drop until the calling task is cancelled or `ended`
@@ -277,12 +369,16 @@ final class FollowerLink {
         var wait = pause, drops = 0, told = false
         while !Task.isCancelled {
             attaching()
+            let dialled = ContinuousClock.now
             _ = await machine.prepare()
-            var heard = false, refused = false
+            Self.log.notice("\(self.machine.title, privacy: .public) prepared in \(ContinuousClock.now - dialled, privacy: .public)")
+            var heard = false, refused = false, last = ContinuousClock.now
             let text = command(), carrier = machine.carrier ?? "local", started = ContinuousClock.now
             Self.log.notice("\(self.machine.title, privacy: .public) over \(carrier, privacy: .public): \(text, privacy: .public)")
             let heed: (String) -> Void = { text in
                 guard !refused else { return }
+                last = .now
+                if !heard { Self.log.notice("\(self.machine.title, privacy: .public) first line after \(last - started, privacy: .public)") }
                 heard = true
                 if follower, let said = Said(text) {
                     if said.t == "error" { return problem(said.message ?? "The follower failed.") }
@@ -294,9 +390,13 @@ final class FollowerLink {
                 }
                 line(text)
             }
-            let ran = if let opened { await machine.stream(text, opened: opened, line: heed) } else { await machine.stream(text, line: heed) }
+            let connected: (@escaping (String) -> Void) -> Void = { ask in
+                Self.log.notice("\(self.machine.title, privacy: .public) connected after \(ContinuousClock.now - started, privacy: .public), starting the stream")
+                opened?(ask)
+            }
+            let ran = if opened != nil { await machine.stream(text, opened: connected, line: heed) } else { await machine.stream(text, line: heed) }
             let lasted = ContinuousClock.now - started, said = heard ? "after output" : "before any output"
-            Self.log.notice("\(self.machine.title, privacy: .public) stream ended \(said, privacy: .public) after \(lasted, privacy: .public), status \(ran.status): \(ran.err, privacy: .public)")
+            Self.log.notice("\(self.machine.title, privacy: .public) stream ended \(said, privacy: .public) after \(lasted, privacy: .public), silent for \(ContinuousClock.now - last, privacy: .public), status \(ran.status): \(ran.err, privacy: .public)")
             drops = ran.lost ? (heard ? 1 : drops + 1) : 0
             if drops < Self.patience { told = false } else if !told, online() {
                 told = true

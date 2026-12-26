@@ -130,6 +130,7 @@ final class Conversation: ObservableObject {
     /// How long the last catch-up took, from asking the follower to its `synced`.
     @Published private(set) var syncTime: Duration?
     private var syncStart: ContinuousClock.Instant?
+    private var drawn = false
     private var hellos = 0
     /// A follower from before `synced` never says it; it would have said it right after its hello.
     private static let syncedWait = Duration.seconds(3)
@@ -144,7 +145,7 @@ final class Conversation: ObservableObject {
         self.agent = agent
         self.runner = runner
         scroll.page = { [weak self] in
-            guard let self, !rows.isEmpty else { return }
+            guard let self, !rows.isEmpty, !log.filling else { return }
             Task { await self.loadEarlier() }
         }
     }
@@ -166,6 +167,8 @@ final class Conversation: ObservableObject {
     private var following: Task<Void, Never>?
     private var lettingGo: Task<Void, Never>?
     private var viewers = 0
+    /// How many of the viewers are on screen, rather than keeping it caught up for later.
+    private var screens = 0
     private var follows = 0
     /// How long a stream goes on after its screen closes, so coming back finds it caught up
     /// instead of starting a new stream, which takes a second over a pipe.
@@ -175,8 +178,12 @@ final class Conversation: ObservableObject {
     private static var lingering: [Conversation] = []
     private static let lingeringMax = 30
 
-    func shown() {
+    func shown(onScreen: Bool = true) {
         viewers += 1
+        if onScreen {
+            screens += 1
+            if following != nil, let pane { runner?.follower.hurry(pane) }
+        }
         lettingGo?.cancel()
         lettingGo = nil
         Self.lingering.removeAll { $0 === self }
@@ -189,8 +196,9 @@ final class Conversation: ObservableObject {
         }
     }
 
-    func hidden() {
+    func hidden(onScreen: Bool = true) {
         viewers -= 1
+        if onScreen { screens -= 1 }
         guard viewers == 0, following != nil else { return }
         Self.lingering.append(self)
         if Self.lingering.count > Self.lingeringMax { Self.lingering.removeFirst().unfollow() }
@@ -224,8 +232,10 @@ final class Conversation: ObservableObject {
                 log.attach()
                 syncing = true
                 syncStart = .now
+                drawn = false
             }
-            await follower.watch(pane, from: { [weak self] in self?.log.seq ?? 0 }, attaching: attaching, line: line, problem: problem)
+            await follower.watch(pane, from: { [weak self] in self?.log.seq ?? 0 },
+                                 onScreen: { [weak self] in self.map { $0.screens > 0 } ?? false }, attaching: attaching, line: line, problem: problem)
         case .file(let path, let agent):
             await follower.follow(file: path, agent: agent, from: { [weak self] in self?.log.cursor }, line: line, problem: problem)
         }
@@ -260,9 +270,12 @@ final class Conversation: ObservableObject {
 
     private func publish() {
         publishing = false
-        // A catch-up arrives in parts; rows already on screen take them in one go when it ends.
-        if !(log.syncing && loaded) {
-            if rows != log.rows || results != log.results { notePulls() }
+        // Rows already on screen take a catch-up once its newest items are in, and the rest as they come.
+        if !(log.syncing && loaded) || log.filling {
+            if rows != log.rows || results != log.results {
+                notePulls()
+                logDrawing()
+            }
             if rows != log.rows { rows = log.rows }
             if results != log.results { results = log.results }
         }
@@ -305,6 +318,16 @@ final class Conversation: ObservableObject {
         if log.seq != savedSeq {
             savedSeq = log.seq
             saveCache()
+        }
+    }
+
+    /// Notes when the first rows of a catch-up reach the screen, a turn of the main loop after they are set.
+    private func logDrawing() {
+        guard !drawn, let syncStart, let pane else { return }
+        drawn = true
+        let set = ContinuousClock.now
+        DispatchQueue.main.async {
+            FollowerLink.log.notice("\(pane, privacy: .public) rows set \(set - syncStart, privacy: .public) after asking, drawn in \(ContinuousClock.now - set, privacy: .public)")
         }
     }
 
@@ -381,12 +404,14 @@ final class Conversation: ObservableObject {
     /// Fetches the page of entries before the first one shown and puts it above.
     func loadEarlier() async {
         guard earlier, !loading, let runner else { return }
-        guard let first = log.first else {
+        guard log.first != nil else {
             log.earlier = false
             return publish()
         }
         loading = true
         defer { loading = false }
+        for _ in 0..<60 where log.filling { try? await Task.sleep(for: .milliseconds(50)) }
+        guard let first = log.first else { return }
         let ran = switch source {
         case .pane(let pane): await runner.follower.page(pane, before: first.ord, limit: Self.page)
         case .file: await runner.run("\(Helper.path) history \(target) --before \(quote(first.entry.id)) --last \(Self.page)")

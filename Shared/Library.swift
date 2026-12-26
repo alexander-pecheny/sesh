@@ -146,11 +146,11 @@ final class Library: ObservableObject {
         for id in sessions {
             guard let record = vault.records[id], showsPane(record), !Task.isCancelled else { continue }
             let conversation = await conversation(for: record)
-            conversation.shown()
+            conversation.shown(onScreen: false)
             held.append(conversation)
         }
         while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
-        held.forEach { $0.hidden() }
+        held.forEach { $0.hidden(onScreen: false) }
     }
 
     /// The live pane while its machine has it; otherwise the Vault's copy of the last Transcript.
