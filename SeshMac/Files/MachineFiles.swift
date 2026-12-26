@@ -35,7 +35,8 @@ final class MacFiles: FileSystem {
     }
 
     func move(_ path: String, to target: String) async throws {
-        try manager.moveItem(atPath: FilePaths.bare(path), toPath: FilePaths.bare(target))
+        let (from, to) = (FilePaths.bare(path), FilePaths.bare(target))
+        try await Task.detached { try FileManager.default.moveItem(atPath: from, toPath: to) }.value
     }
 
     func copy(_ path: String, to target: String) async throws {

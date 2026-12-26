@@ -81,6 +81,9 @@ struct Record: Codable, Identifiable, Equatable {
 struct FileSide: Codable, Equatable {
     var machine: String?
     var path: String
+    /// The Side's Folder tabs when it has more than one, and which of them it shows.
+    var tabs: [FileSide]?
+    var shown: Int?
 }
 
 /// Text matching `pattern` in an Agent's message links to `url`, where `$0` is the match

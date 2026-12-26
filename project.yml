@@ -188,6 +188,7 @@ targets:
       - path: Shared/MathText.swift
       - path: Shared/Probe.swift
       - path: SeshMac/Files/FilePaths.swift
+      - path: SeshMac/Files/FileDrop.swift
       - path: Shared/Syntax.swift
     settings:
       base:

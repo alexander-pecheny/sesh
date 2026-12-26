@@ -31,9 +31,9 @@ enum FileMachines {
     static func phone(_ key: String) -> String? { key.hasPrefix("phone:") ? String(key.dropFirst(6)) : nil }
 }
 
-/// One Side of a Files Tab: the folder it lists, how, and what is selected in it.
+/// One Folder tab of a Side: the folder it lists, how, and what is selected in it.
 @MainActor
-final class FileSideModel: ObservableObject {
+final class FileSideModel: ObservableObject, Identifiable {
     @Published private(set) var machine: String?
     @Published private(set) var folder = ""
     @Published private(set) var entries: [FileEntry] = []
@@ -43,6 +43,10 @@ final class FileSideModel: ObservableObject {
     @Published private(set) var loading = false
     /// What was typed to find a row, cleared when typing pauses.
     @Published var typed = ""
+    /// The row to scroll to once it is listed.
+    var reveal: String?
+    /// How far the list was scrolled when last shown, or nil at its top.
+    var offset: CGFloat?
     /// Called when the Side looks somewhere else, for its Tab to remember.
     var moved: () -> Void = {}
     /// Every folder either Side listed, by Machine and folder, shown at once on a return while it is listed afresh.
@@ -54,7 +58,7 @@ final class FileSideModel: ObservableObject {
         folder = side.path
     }
 
-    var side: FileSide { FileSide(machine: machine, path: folder) }
+    var place: FileSide { FileSide(machine: machine, path: folder) }
     var files: FileSystem { FileMachines.files(machine) }
     var title: String { FileMachines.title(machine) }
 
@@ -82,9 +86,13 @@ final class FileSideModel: ObservableObject {
         loading = true
         defer { if visit == mine { loading = false } }
         do {
-            var start = path ?? folder
+            var (start, select) = (path ?? folder, select)
             if start.isEmpty { start = try await files.start() }
-            if start != folder, let known = Self.listed[key(start)] { show(start, known, select: select) }
+            if start != folder, let known = Self.listed[key(start)] {
+                let there = known.contains { $0.name == select }
+                show(start, known, select: there ? select : nil)
+                if there { select = nil }
+            }
             let (here, found) = try await files.list(start)
             guard visit == mine else { return }
             Self.listed[key(here)] = found
@@ -101,7 +109,8 @@ final class FileSideModel: ObservableObject {
     private func show(_ here: String, _ found: [FileEntry], select: String?) {
         let changed = here != folder
         (folder, entries, problem) = (here, found, nil)
-        if let select, changed || selection.isEmpty { selection = [select] }
+        if changed { (reveal, offset) = (nil, nil) }
+        if let select { (selection, reveal) = ([select], select) }
         else if changed { selection = [] } else { selection = selection.filter { entry($0) != nil } }
         if changed { moved() }
     }
@@ -116,12 +125,14 @@ final class FileSideModel: ObservableObject {
     }
 }
 
-/// A Files Tab: its two Sides and which has the focus, kept in its Document record.
+/// A Files Tab: its two Sides, their Folder tabs and which Side has the focus, kept in its Document record.
 @MainActor
 final class FilesModel: ObservableObject {
     let id: String
     let vault: Vault
-    let sides: [FileSideModel]
+    /// Each Side's Folder tabs, and which of them it shows.
+    @Published private(set) var tabs: [[FileSideModel]] = []
+    @Published private(set) var shown: [Int] = []
     @Published var focus = 0
 
     private static var open: [String: FilesModel] = [:]
@@ -140,12 +151,51 @@ final class FilesModel: ObservableObject {
         let folder = body?.path.map { $0.hasSuffix("/") ? $0 : FilePaths.parent($0) }
         let start = FileSide(machine: body?.machine, path: body?.kind == "files" ? "" : folder ?? "")
         let kept = body?.sides ?? [start, start]
-        sides = kept.prefix(2).map(FileSideModel.init)
-        for side in sides { side.moved = { [weak self] in self?.remember() } }
+        tabs = kept.prefix(2).map { side in (side.tabs ?? [side]).map(tab) }
+        shown = zip(kept, tabs).map { min(max($0.shown ?? 0, 0), $1.count - 1) }
+    }
+
+    /// The Folder tab each Side shows.
+    var sides: [FileSideModel] { zip(tabs, shown).map { $0[$1] } }
+
+    private func tab(_ place: FileSide) -> FileSideModel {
+        let tab = FileSideModel(place)
+        tab.moved = { [weak self] in self?.remember() }
+        return tab
+    }
+
+    /// Opens `folder` in a new Folder tab beside the one the Side shows, on the same Machine.
+    func openTab(_ folder: String, on side: Int) {
+        let made = tab(FileSide(machine: sides[side].machine, path: ""))
+        tabs[side].insert(made, at: shown[side] + 1)
+        shown[side] += 1
+        Task { await made.go(folder) }
+    }
+
+    func showTab(_ position: Int, on side: Int) {
+        guard tabs[side].indices.contains(position), position != shown[side] else { return }
+        shown[side] = position
+        remember()
+        let tab = sides[side]
+        Task { await tab.go(tab.folder.isEmpty ? nil : tab.folder) }
+    }
+
+    func cycleTab(by step: Int, on side: Int) {
+        showTab((shown[side] + step + tabs[side].count) % tabs[side].count, on: side)
+    }
+
+    /// Closes a Folder tab, unless it is the Side's last.
+    func closeTab(_ position: Int, on side: Int) {
+        guard tabs[side].count > 1 else { return }
+        let next = position < shown[side] || shown[side] == tabs[side].count - 1 ? shown[side] - 1 : shown[side]
+        let closing = position == shown[side]
+        tabs[side].remove(at: position)
+        shown[side] = next
+        remember()
+        if closing { Task { [tab = sides[side]] in await tab.go(tab.folder.isEmpty ? nil : tab.folder) } }
     }
 
     var current: FileSideModel { sides[focus] }
-    var other: FileSideModel { sides[1 - focus] }
 
     func load() async {
         await withTaskGroup(of: Void.self) { group in
@@ -162,7 +212,11 @@ final class FilesModel: ObservableObject {
 
     private func remember() {
         guard var record = vault.records[id] else { return }
-        let sides = sides.map(\.side)
+        let sides = zip(tabs, shown).map { tabs, shown in
+            var side = tabs[shown].place
+            if tabs.count > 1 { (side.tabs, side.shown) = (tabs.map(\.place), shown) }
+            return side
+        }
         guard record.body.sides != sides else { return }
         record.body.sides = sides
         vault.write(record)
@@ -172,4 +226,8 @@ final class FilesModel: ObservableObject {
 extension FileEntry {
     var bytes: Int64 { folder ? -1 : size ?? -1 }
     var date: Date { modified ?? .distantPast }
+}
+
+extension FileEntry: Identifiable {
+    var id: String { name }
 }

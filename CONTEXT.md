@@ -245,6 +245,11 @@ Each Side picks its own Machine and keeps it while that Machine is away. One Sid
 focus at a time.
 _Avoid_: pane, panel
 
+**Folder tab**:
+One of the folders a Side keeps open, of which it shows one. Each has its own Machine,
+selection and order, and the Vault keeps them with the Files Tab.
+_Avoid_: tab (on its own); a Tab is the Task's
+
 **Machine**:
 Somewhere Sesh reaches files: the Mac, a Host, or an iPhone or iPad the Mac can see, plugged
 in or on its Wi-Fi. Only the Mac and Hosts run shells and Agents; an iPhone or iPad only

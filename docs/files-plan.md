@@ -17,9 +17,14 @@ on one Machine: the Mac, a Host, or an iPhone or iPad the Mac can see. The terms
 - Copy, move, rename, new folder, new file and delete work on every Machine. Delete moves to
   the Trash on the Mac and asks first elsewhere. A copy between two Hosts passes through the
   Mac.
-- Rows drag like Finder's, to Finder, another app or the other Side, and files drop in from
-  either. A drop moves on the same Machine, and on the Mac on the same disk, and copies
-  otherwise; Option copies and Command moves. Another Machine's file is fetched as it drops.
+- Rows drag like Finder's, to Finder, another app, the other Side or a folder's row, and files
+  drop in from either. A drop moves on the same Machine, and on the Mac on the same disk, and
+  copies otherwise; Option copies and Command moves, and the pointer shows which. A folder or
+  Folder tab the drag rests on opens. Another Machine's file is fetched as it drops.
+- A Side has Folder tabs: while its list has the focus ⌘T opens one, ⌘W closes it, ⌃Tab
+  and ⌃⇧Tab switch, and ⌘ with a double click opens a folder in a new one. With one left, ⌘W
+  closes the Files Tab.
+- Going up a folder picks the one just left and centres it. A Folder tab keeps its scroll place.
 - Every copy, move and download is a Transfer on one list, opened from a ring in the toolbar.
   A taken name at the target gets " 2" added.
 - Files Sesh cannot edit preview through Quick Look. A remote file is fetched into a cache

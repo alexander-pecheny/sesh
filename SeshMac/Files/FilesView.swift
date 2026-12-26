@@ -1,6 +1,5 @@
 import QuickLook
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// A Files Tab: two Sides, each a folder on a Machine, worked from the keyboard as in Marta,
 /// with Total Commander's F-keys as well.
@@ -10,7 +9,8 @@ struct FilesView: View {
     @ObservedObject private var phones = Phones.shared
     let task: String
     @AppStorage("filesHidden") private var hidden = false
-    @FocusState private var focused: Int?
+    /// The Side whose list has the keys, if either does.
+    @State private var focused: Int?
     @State private var asking: Asking?
     @State private var deleting: [String] = []
 
@@ -27,9 +27,12 @@ struct FilesView: View {
         HStack(spacing: 0) {
             ForEach(model.sides.indices, id: \.self) { index in
                 if index > 0 { Divider() }
-                SideView(side: model.sides[index], hidden: hidden, active: model.focus == index, machines: machines,
+                SideView(model: model, side: model.sides[index], hidden: hidden, active: model.focus == index, machines: machines,
                          focused: $focused, index: index, act: { act($0, on: index) },
-                         drop: { drop($0, from: $1, on: index) })
+                         drop: { plan, machine, folder in
+                             transfer(plan.paths, from: FileSideModel(FileSide(machine: machine, path: FilePaths.parent(plan.paths[0]))),
+                                      to: model.sides[index], into: folder, move: plan.move)
+                         })
             }
         }
         .task {
@@ -71,6 +74,11 @@ struct FilesView: View {
     /// The ⌘ keys, active only while a Side's list has the focus, so the path field keeps its own.
     private var shortcuts: some View {
         Group {
+            key("t") { act(.newTab, on: model.focus) }
+            // With one Folder tab left, ⌘W falls through to the menu and closes the Files Tab.
+            key("w") { model.closeTab(model.shown[model.focus], on: model.focus) }.disabled(model.tabs[model.focus].count < 2)
+            key(.tab, .control) { model.cycleTab(by: 1, on: model.focus) }
+            key(.tab, [.control, .shift]) { model.cycleTab(by: -1, on: model.focus) }
             key("c") { act(.copyClip, on: model.focus) }
             key("v") { act(.paste, on: model.focus) }
             key("v", [.command, .option]) { act(.pasteMove, on: model.focus) }
@@ -92,6 +100,7 @@ struct FilesView: View {
 
     enum Action: String {
         case open, keep, up, copy, move, copyClip, paste, pasteMove, rename, newFolder, newFile, delete, goTo, follow, mark, download, refresh
+        case newTab, openInTab, showInFinder
     }
 
     private func act(_ action: Action, on index: Int) {
@@ -114,7 +123,7 @@ struct FilesView: View {
             FilesClipboard.put(picked, on: side.machine)
         case .paste, .pasteMove:
             guard let held = FilesClipboard.take() else { return }
-            let source = FileSideModel(FileSide(machine: held.machine, path: ""))
+            let source = FileSideModel(FileSide(machine: held.machine, path: FilePaths.parent(held.paths[0])))
             transfer(held.paths, from: source, to: side, move: action == .pasteMove)
         case .rename:
             guard side.selection.count == 1, let name = side.selection.first, side.files.writable(side.folder) else { return }
@@ -134,29 +143,21 @@ struct FilesView: View {
         case .download:
             for path in picked { Transfers.shared.download(path, from: side.files, named: side.title) }
         case .refresh: Task { await side.refresh() }
+        case .newTab: model.openTab(side.folder, on: index)
+        case .openInTab: for path in picked where path.hasSuffix("/") { model.openTab(path, on: index) }
+        case .showInFinder:
+            guard side.machine == nil else { return }
+            NSWorkspace.shared.activateFileViewerSelecting((picked.isEmpty ? [side.folder] : picked).map { URL(filePath: $0) })
         }
     }
 
-    private func transfer(_ paths: [String], from source: FileSideModel, to target: FileSideModel, move: Bool) {
-        guard target.files.writable(target.folder), !move || source.files.writable(source.folder) else { return }
-        Transfers.shared.start(paths, from: source.files, named: source.title, into: target.folder, on: target.files,
+    private func transfer(_ paths: [String], from source: FileSideModel, to target: FileSideModel, into folder: String? = nil, move: Bool) {
+        let folder = folder ?? target.folder
+        guard target.files.writable(folder), !move || source.files.writable(source.folder) else { return }
+        Transfers.shared.start(paths, from: source.files, named: source.title, into: folder, on: target.files,
                                named: target.title, move: move) {
             Task { for side in model.sides { await side.refresh() } }
         }
-    }
-
-    /// Files dropped on a Side go into its folder: moved on the same Machine, and on the Mac on the
-    /// same disk, copied otherwise, as Finder does; Option copies and Command moves.
-    private func drop(_ paths: [String], from machine: String?, on index: Int) {
-        let target = model.sides[index]
-        guard !paths.isEmpty, machine != target.machine || paths.contains(where: { FilePaths.parent($0) != target.folder }) else { return }
-        let keys = NSEvent.modifierFlags
-        let volume = { (path: String) in
-            (try? URL(filePath: FilePaths.bare(path)).resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
-        }
-        let near = machine == target.machine && (machine != nil || volume(paths[0]).map { $0 == volume(target.folder) } == true)
-        let move = keys.contains(.command) || near && !keys.contains(.option)
-        transfer(paths, from: FileSideModel(FileSide(machine: machine, path: "")), to: target, move: move)
     }
 
     private func remove(_ paths: [String], on side: FileSideModel, confirmed: Bool) {
@@ -236,12 +237,6 @@ enum FilesSource {
     }
 }
 
-/// What a Side drags, so a drop on the other Side needs no copy through the Mac.
-@MainActor
-enum FilesDrag {
-    static var current: (machine: String?, paths: [String])?
-}
-
 /// The files ⌘C picked, for ⌘V on a Side to copy; their paths go on the pasteboard as text too.
 @MainActor
 enum FilesClipboard {
@@ -259,34 +254,31 @@ enum FilesClipboard {
     static func take() -> (machine: String?, paths: [String])? {
         let board = NSPasteboard.general
         if let held, held.count == board.changeCount { return (held.machine, held.paths) }
-        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        guard !urls.isEmpty else { return nil }
-        return (nil, urls.map { $0.hasDirectoryPath ? $0.path + "/" : $0.path })
+        return FileDrag(board).map { ($0.machine, $0.paths) }
     }
 }
 
 private struct SideView: View {
     @Environment(\.flavour) private var flavour
+    @ObservedObject var model: FilesModel
     @ObservedObject var side: FileSideModel
     let hidden: Bool
     let active: Bool
     let machines: [String?]
-    var focused: FocusState<Int?>.Binding
+    @Binding var focused: Int?
     let index: Int
     let act: (FilesView.Action) -> Void
-    let drop: (_ paths: [String], _ machine: String?) -> Void
+    let drop: (_ plan: FileDrop, _ machine: String?, _ folder: String) -> Void
     /// The file Quick Look shows, while its panel is open.
     @State private var looking: URL?
-    /// Where Shift and an arrow started selecting, and the row it reached.
-    @State private var anchor: String?
-    @State private var lead: String?
 
     var body: some View {
         let rows = side.shown(hidden: hidden)
         VStack(spacing: 0) {
             header
+            if model.tabs[index].count > 1 { folderTabs }
             Divider()
-            ScrollViewReader { proxy in list(rows, proxy: proxy) }
+            list(rows)
             footer
         }
         .background(flavour(.base))
@@ -296,56 +288,61 @@ private struct SideView: View {
         }
     }
 
-    private func list(_ rows: [FileEntry], proxy: ScrollViewProxy) -> some View {
-        Table(of: FileEntry.self, selection: $side.selection, sortOrder: $side.order) {
-            TableColumn("Name", value: \.name, comparator: .localizedStandard) { entry in
-                Label { Text(entry.name).lineLimit(1).truncationMode(.middle) } icon: {
-                    Image(systemName: entry.folder ? "folder.fill" : "doc").foregroundStyle(entry.folder ? flavour(.blue) : flavour(.subtext0))
-                }
-                .opacity(entry.name.hasPrefix(".") ? 0.6 : 1)
-            }
-            TableColumn("Size", value: \.bytes) { entry in
-                Text(entry.folder ? "—" : entry.size.map { $0.formatted(.byteCount(style: .file)) } ?? "")
-                    .monospacedDigit().foregroundStyle(flavour(.subtext0)).frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .width(80)
-            TableColumn("Modified", value: \.date) { entry in
-                Text(entry.modified.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
-                    .monospacedDigit().foregroundStyle(flavour(.subtext0))
-            }
-            .width(150)
-        } rows: {
-            ForEach(rows) { entry in TableRow(entry).itemProvider { provider(entry) } }
-        }
-        .onDrop(of: [.item], isTargeted: nil) { dropped($0) }
-        .contextMenu(forSelectionType: String.self) { names in
-            if !names.isEmpty {
-                Button("Open") { act(.open) }
-                Button("Copy to Other Side") { act(.copy) }
-                Button("Move to Other Side") { act(.move) }
-                Button("Download") { act(.download) }
-                Divider()
-                if names.count == 1 { Button("Rename…") { act(.rename) } }
-                Button("Copy Path") { Pasteboard.copy(names.map(side.path(of:)).joined(separator: "\n")) }
-                Divider()
-                Button("Delete", role: .destructive) { act(.delete) }
-            } else {
-                Button("New Folder…") { act(.newFolder) }
-                Button("New File…") { act(.newFile) }
-                Button("Refresh") { act(.refresh) }
-            }
-        } primaryAction: { _ in act(.open) }
-        .alternatingRowBackgrounds(.disabled)
-        .scrollContentBackground(.hidden)
-        .focused(focused, equals: index)
-        .onKeyPress(phases: .down) { press in key(press, rows: rows, proxy: proxy) }
-        .onDeleteCommand { back(rows, proxy: proxy) }
+    private func list(_ rows: [FileEntry]) -> some View {
+        FilesTable(side: side, rows: rows, focused: focused == index,
+                   focus: { now in if now { focused = index } else if focused == index { focused = nil } },
+                   key: { key($0, rows: rows) }, menu: menu, open: { act($0 && side.picked.first?.hasSuffix("/") == true ? .openInTab : .open) }, drop: drop)
         .quickLookPreview($looking)
         .onChange(of: side.selection) { if looking != nil { Task { await lookAt(rows) } } }
         .task(id: side.typed) {
             guard !side.typed.isEmpty, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
             side.typed = ""
         }
+    }
+
+    /// What a right click offers for the picked rows, or for the folder when it hit none.
+    private func menu() -> NSMenu {
+        let menu = ActionMenu()
+        let picked = side.picked
+        guard !picked.isEmpty else {
+            menu.add("New Folder…") { act(.newFolder) }
+            menu.add("New File…") { act(.newFile) }
+            menu.add("New Tab") { act(.newTab) }
+            menu.divide()
+            if side.machine == nil { menu.add("Show in Finder") { act(.showInFinder) } }
+            menu.add("Refresh") { act(.refresh) }
+            return menu
+        }
+        if picked.count == 1 { menu.add("Open") { act(.open) } }
+        if picked.contains(where: { $0.hasSuffix("/") }) { menu.add("Open in New Tab") { act(.openInTab) } }
+        if side.machine == nil { menu.add("Show in Finder") { act(.showInFinder) } }
+        menu.divide()
+        menu.add("Copy to Other Side") { act(.copy) }
+        menu.add("Move to Other Side") { act(.move) }
+        menu.add("Download") { act(.download) }
+        menu.divide()
+        if picked.count == 1 { menu.add("Rename…") { act(.rename) } }
+        menu.add("Copy Path") { Pasteboard.copy(picked.joined(separator: "\n")) }
+        menu.divide()
+        menu.add("Delete") { act(.delete) }
+        return menu
+    }
+
+    private var folderTabs: some View {
+        HStack(spacing: Metric.tiny) {
+            ForEach(Array(model.tabs[index].enumerated()), id: \.element.id) { position, tab in
+                FolderTab(tab: tab, selected: tab === side) {
+                    model.showTab(position, on: index)
+                    focused = index
+                } close: {
+                    model.closeTab(position, on: index)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Metric.gap)
+        .padding(.vertical, Metric.tiny)
+        .background(flavour(.mantle))
     }
 
     private var header: some View {
@@ -374,6 +371,11 @@ private struct SideView: View {
                     Button("Go to Folder…") { act(.goTo) }
                 }
             if side.loading { ProgressView().controlSize(.small) }
+            Button("New Tab", systemImage: "plus") {
+                act(.newTab)
+                focused = index
+            }
+            .labelStyle(.iconOnly).buttonStyle(.borderless).help("New Tab (⌘T)")
         }
         .padding(.horizontal, Metric.pad)
         .padding(.vertical, Metric.gap)
@@ -406,116 +408,49 @@ private struct SideView: View {
     }
 
     /// Keys without ⌘, which reach the focused list itself.
-    private func key(_ press: KeyPress, rows: [FileEntry], proxy: ScrollViewProxy) -> KeyPress.Result {
-        let plain = press.modifiers.subtracting([.function, .numericPad]).isEmpty
-        switch press.key {
-        case .tab where plain || press.modifiers == .shift:
-            focused.wrappedValue = 1 - index
-            return .handled
-        case .return where plain:
-            act(.open)
-            return .handled
-        case .delete where plain:
-            back(rows, proxy: proxy)
-            return .handled
-        case .escape where plain && !(side.typed.isEmpty && side.selection.isEmpty):
+    private func key(_ event: NSEvent, rows: [FileEntry]) -> Bool {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let plain = held.isEmpty
+        switch event.specialKey {
+        case .tab? where plain, .backTab? where held == .shift: focused = 1 - index
+        case .carriageReturn? where plain, .enter? where plain: act(.open)
+        case .delete? where plain: back(rows)
+        case .f3?: act(.open)
+        case .f4?: act(.keep)
+        case .f5?: act(.copy)
+        case .f6?: act(held == .shift ? .rename : .move)
+        case .f7?: act(.newFolder)
+        case .f8?: act(.delete)
+        case .insert?: mark(rows)
+        default: return character(event, held: held, rows: rows)
+        }
+        return true
+    }
+
+    private func character(_ event: NSEvent, held: NSEvent.ModifierFlags, rows: [FileEntry]) -> Bool {
+        guard held.isEmpty || held == .shift, let character = event.characters?.first else { return false }
+        switch character {
+        case "\u{1B}" where !(side.typed.isEmpty && side.selection.isEmpty):
             side.typed = ""
             side.selection = []
-            return .handled
-        case .space where plain:
+        case " " where held.isEmpty:
             if looking == nil { Task { await lookAt(rows) } } else { looking = nil }
-            return .handled
-        case .upArrow where press.modifiers == .shift, .downArrow where press.modifiers == .shift:
-            extend(rows, by: press.key == .upArrow ? -1 : 1, proxy: proxy)
-            return .handled
-        default: break
+        case _ where character.isLetter || character.isNumber || character.isPunctuation:
+            side.typed += String(character)
+            jump(rows)
+        default: return false
         }
-        let fkeys: [Character: FilesView.Action] = [
-            "\u{F706}": .open, "\u{F707}": .keep, "\u{F708}": .copy, "\u{F709}": .move, "\u{F70A}": .newFolder, "\u{F70B}": .delete,
-            "\u{F727}": .mark,
-        ]
-        if let action = fkeys[press.key.character] {
-            if action == .mark { mark(rows) } else if action == .move, press.modifiers.contains(.shift) { act(.rename) } else { act(action) }
-            return .handled
-        }
-        guard plain || press.modifiers == .shift, let character = press.characters.first, !character.isWhitespace,
-              character.isLetter || character.isNumber || character.isPunctuation else { return .ignored }
-        side.typed += String(character)
-        jump(rows, proxy: proxy)
-        return .handled
+        return true
     }
 
     /// Adds the row under the cursor to the selection and moves on, as Total Commander's Insert does.
     private func mark(_ rows: [FileEntry]) {
         let indices = rows.indices.filter { side.selection.contains(rows[$0].name) }
         guard let last = indices.max() else { if let first = rows.first { side.selection = [first.name] }; return }
-        if last + 1 < rows.count { side.selection.insert(rows[last + 1].name) }
-    }
-
-    /// A row dragged out: a Mac file as itself, for Finder to copy or move as its own; another
-    /// Machine's fetched through a Transfer when the drop asks for it.
-    private func provider(_ entry: FileEntry) -> NSItemProvider {
-        let names = side.selection.contains(entry.name) ? side.selection : [entry.name]
-        FilesDrag.current = (side.machine, names.sorted().map(side.path(of:)))
-        let path = side.path(of: entry.name)
-        let provider: NSItemProvider
-        if side.files === MacFiles.shared {
-            provider = NSItemProvider(contentsOf: URL(filePath: FilePaths.bare(path))) ?? NSItemProvider()
-        } else {
-            provider = NSItemProvider()
-            let type = entry.folder ? UTType.folder : UTType(filenameExtension: (entry.name as NSString).pathExtension) ?? .data
-            let (files, title) = (side.files, side.title)
-            provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { done in
-                Task { @MainActor in
-                    let folder = FileManager.default.temporaryDirectory.appending(path: "Sesh drags/\(UUID().uuidString)")
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    Transfers.shared.start([path], from: files, named: title, into: folder.path, on: MacFiles.shared, named: "This Mac", move: false) {
-                        let fetched = folder.appending(path: entry.name)
-                        let found = FileManager.default.fileExists(atPath: fetched.path)
-                        done(found ? fetched : nil, false, found ? nil : CocoaError(.fileReadUnknown))
-                    }
-                }
-                return nil
-            }
+        if last + 1 < rows.count {
+            side.reveal = rows[last + 1].name
+            side.selection.insert(rows[last + 1].name)
         }
-        provider.suggestedName = entry.name
-        return provider
-    }
-
-    /// The other Side's rows by their paths; files from Finder or another app by their URLs.
-    private func dropped(_ providers: [NSItemProvider]) -> Bool {
-        if let drag = FilesDrag.current, Set(drag.paths.map(FilePaths.name)) == Set(providers.compactMap(\.suggestedName)) {
-            FilesDrag.current = nil
-            drop(drag.paths, drag.machine)
-            return true
-        }
-        let files = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
-        guard !files.isEmpty else { return false }
-        Task {
-            var paths: [String] = []
-            for file in files {
-                let url = await withCheckedContinuation { done in _ = file.loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url) } }
-                if let url { paths.append(url.hasDirectoryPath ? url.path + "/" : url.path) }
-            }
-            drop(paths, nil)
-        }
-        return true
-    }
-
-    /// Shift and an arrow grow or shrink the selection from the row it started at, as in Finder.
-    private func extend(_ rows: [FileEntry], by step: Int, proxy: ScrollViewProxy) {
-        let names = rows.map(\.name)
-        if lead.map({ !side.selection.contains($0) }) ?? true || side.selection.count == 1 {
-            let picked = names.indices.filter { side.selection.contains(names[$0]) }
-            let start = step < 0 ? picked.first : picked.last
-            anchor = start.map { names[$0] } ?? names.first
-            lead = anchor
-        }
-        guard let from = anchor.flatMap(names.firstIndex), let at = lead.flatMap(names.firstIndex) else { return }
-        let to = min(max(at + step, 0), names.count - 1)
-        lead = names[to]
-        side.selection = Set(names[min(from, to)...max(from, to)])
-        proxy.scrollTo(names[to])
     }
 
     /// Shows the selected file in the system's Quick Look panel, copying it here first from
@@ -533,10 +468,10 @@ private struct SideView: View {
     }
 
     /// Typing a name moves to the first row that starts with what was typed, until 1.5 seconds pass without a key.
-    private func jump(_ rows: [FileEntry], proxy: ScrollViewProxy) {
+    private func jump(_ rows: [FileEntry]) {
         guard let found = match(rows) else { return }
+        side.reveal = found.name
         side.selection = [found.name]
-        proxy.scrollTo(found.id)
     }
 
     private func match(_ rows: [FileEntry]) -> FileEntry? {
@@ -545,10 +480,41 @@ private struct SideView: View {
     }
 
     /// Backspace takes back a typed character while a search shows, and otherwise goes up a folder.
-    private func back(_ rows: [FileEntry], proxy: ScrollViewProxy) {
+    private func back(_ rows: [FileEntry]) {
         guard !side.typed.isEmpty else { return act(.up) }
         side.typed.removeLast()
-        if !side.typed.isEmpty { jump(rows, proxy: proxy) }
+        if !side.typed.isEmpty { jump(rows) }
+    }
+}
+
+/// One Folder tab in a Side's strip. A drag that rests on it shows its folder, to drop there.
+private struct FolderTab: View {
+    @ObservedObject var tab: FileSideModel
+    let selected: Bool
+    let show: () -> Void
+    let close: () -> Void
+    @State private var targeted = false
+
+    var body: some View {
+        HStack(spacing: Metric.tiny) {
+            Button(action: show) {
+                Label(FilePaths.name(tab.folder), systemImage: FileMachines.icon(tab.machine))
+                    .lineLimit(1).truncationMode(.middle).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            Button("Close Tab", systemImage: "xmark", action: close)
+                .labelStyle(.iconOnly).imageScale(.small).buttonStyle(.borderless).help("Close Tab (⌘W)")
+        }
+        .font(.ui(Metric.caption))
+        .padding(.horizontal, Metric.gap)
+        .padding(.vertical, Metric.tiny)
+        .background(selected || targeted ? Color.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 6))
+        .help("\(tab.folder) on \(tab.title)")
+        .onDrop(of: [.item], isTargeted: $targeted) { _ in false }
+        .task(id: targeted) {
+            guard targeted, (try? await Task.sleep(for: .seconds(0.7))) != nil else { return }
+            show()
+        }
     }
 }
 
@@ -591,8 +557,4 @@ private struct AskSheet: View {
         done(text)
         dismiss()
     }
-}
-
-extension FileEntry: Identifiable {
-    var id: String { name }
 }
