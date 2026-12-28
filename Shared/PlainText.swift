@@ -6,10 +6,19 @@ import SwiftUI
 /// TextEditor, it keeps the caret in sight when a taller keyboard shrinks it or an Upload path lands.
 final class PlainField: UITextView, ObservableObject {
     private var height = 0.0
+    /// Whether it is as tall as its text while there is room, and scrolls only once there is none.
+    var grows = false
+
+    func fittingHeight(width: CGFloat) -> CGFloat {
+        sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.height < height, isFirstResponder { scrollRangeToVisible(selectedRange) }
+        let scrolls = !grows || fittingHeight(width: bounds.width) > bounds.height + 1
+        let starts = scrolls && !isScrollEnabled
+        if isScrollEnabled != scrolls { isScrollEnabled = scrolls }
+        if starts || bounds.height < height, isFirstResponder { scrollRangeToVisible(selectedRange) }
         height = bounds.height
     }
 
@@ -65,6 +74,7 @@ struct PlainText: UIViewRepresentable {
         field.backgroundColor = .clear
         field.delegate = context.coordinator
         if lines != nil {
+            field.grows = true
             field.textContainerInset = .zero
             field.textContainer.lineFragmentPadding = 0
         }
@@ -78,10 +88,9 @@ struct PlainText: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView field: PlainField, context: Context) -> CGSize? {
         guard let lines, let width = proposal.width else { return nil }
-        let fit = field.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let most = max(font.lineHeight * CGFloat(lines), tallest)
-        field.isScrollEnabled = fit > most
-        return CGSize(width: width, height: min(fit, most))
+        let room = max(proposal.height ?? .infinity, font.lineHeight)
+        let most = min(max(font.lineHeight * CGFloat(lines), tallest), room)
+        return CGSize(width: width, height: min(field.fittingHeight(width: width), most))
     }
 
     var submit: (() -> Void)?
