@@ -23,7 +23,6 @@ struct MessageBox: View {
     var tallest: CGFloat = 0
     @StateObject private var field = PlainField()
     @State private var picking = false
-    @State private var composing = false
 
     private var stops: Bool { conversation.stops }
 
@@ -39,25 +38,10 @@ struct MessageBox: View {
             #else
             PastedRing(uploads: field.pasted)
             #endif
-            PlainText(field: field, text: $outbox.text, font: .systemFont(ofSize: Metric.title), lines: 6, tallest: tallest) { Task { await conversation.sendDraft() } }
-                .overlay(alignment: .leading) {
-                    if outbox.text.isEmpty {
-                        Text("Message").font(.ui(Metric.title)).foregroundStyle(flavour(.overlay0)).allowsHitTesting(false)
-                    }
-                }
-                .padding(.leading, Metric.pad)
-                .padding(.trailing, Metric.control)
-                .padding(.vertical, Metric.gap)
-                .frame(minHeight: Metric.control)
-                .overlay(alignment: .bottomTrailing) {
-                    Button { composing = true } label: {
-                        Image.lucide("maximize-2", size: Metric.label).foregroundStyle(flavour(.overlay1))
-                            .frame(width: Metric.control, height: Metric.control)
-                    }
-                    .accessibilityLabel("Expand")
-                }
-                .background(flavour(.base), in: .rect(cornerRadius: Metric.control / 2))
-                .foregroundStyle(flavour(.text))
+            // A send from the full-screen editor jumps while the chat is covered, by sizes that
+            // change as it closes; the jump is made again once it has.
+            MessageField(field: field, outbox: outbox, prompt: "Message", lines: 6, tallest: tallest, runner: conversation.runner,
+                         closed: { if conversation.scroll.atBottom { conversation.scroll.jump() } }) { Task { await conversation.sendDraft() } }
             Button { Task { await conversation.sendOrStop() } } label: {
                 Image.lucide(stops ? "square" : "arrow-up", size: 18)
                     .foregroundStyle(flavour(.base))
@@ -80,16 +64,6 @@ struct MessageBox: View {
             .ignoresSafeArea()
         }
         #endif
-        // A send from the full-screen editor jumps while the chat is covered, by sizes that
-        // change as it closes; the jump is made again once it has.
-        .onChange(of: composing) { if !composing, conversation.scroll.atBottom { conversation.scroll.jump() } }
-        .cover(isPresented: $composing) {
-            #if os(iOS)
-            Composer(text: $outbox.text, canSend: !outbox.empty, uploads: conversation.runner?.uploads) { Task { await conversation.sendDraft() } }
-            #else
-            Composer(text: $outbox.text, canSend: !outbox.empty) { Task { await conversation.sendDraft() } }
-            #endif
-        }
         .onAppear(perform: appeared)
         #if os(macOS)
         .onChange(of: hidden) { field.catchesTyping = !hidden }
@@ -114,6 +88,52 @@ struct MessageBox: View {
         }
         field.catchesTyping = !hidden
         #endif
+    }
+}
+
+/// The text of a message and the button that opens it on the whole screen, for every message box.
+struct MessageField: View {
+    @Environment(\.flavour) private var flavour
+    let field: PlainField
+    @ObservedObject var outbox: Outbox
+    let prompt: String
+    let lines: Int
+    var tallest: CGFloat = 0
+    let runner: Runner?
+    /// Called once the full-screen editor has closed.
+    var closed: () -> Void = {}
+    let send: () -> Void
+    @State private var composing = false
+
+    var body: some View {
+        PlainText(field: field, text: $outbox.text, font: .systemFont(ofSize: Metric.title), lines: lines, tallest: tallest, submit: send)
+            .overlay(alignment: .leading) {
+                if outbox.text.isEmpty {
+                    Text(prompt).font(.ui(Metric.title)).foregroundStyle(flavour(.overlay0)).allowsHitTesting(false)
+                }
+            }
+            .padding(.leading, Metric.pad)
+            .padding(.trailing, Metric.control)
+            .padding(.vertical, Metric.gap)
+            .frame(minHeight: Metric.control)
+            .overlay(alignment: .bottomTrailing) {
+                Button { composing = true } label: {
+                    Image.lucide("maximize-2", size: Metric.label).foregroundStyle(flavour(.overlay1))
+                        .frame(width: Metric.control, height: Metric.control)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Expand")
+            }
+            .background(flavour(.base), in: .rect(cornerRadius: Metric.control / 2))
+            .foregroundStyle(flavour(.text))
+            .onChange(of: composing) { if !composing { closed() } }
+            .cover(isPresented: $composing) {
+                #if os(iOS)
+                Composer(text: $outbox.text, canSend: !outbox.empty, uploads: runner?.uploads, send: send)
+                #else
+                Composer(text: $outbox.text, canSend: !outbox.empty, send: send)
+                #endif
+            }
     }
 }
 

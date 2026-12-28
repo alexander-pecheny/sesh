@@ -164,18 +164,8 @@ private struct NewTabBox: View {
             #else
             PastedRing(uploads: field.pasted)
             #endif
-            PlainText(field: field, text: $outbox.text, font: .systemFont(ofSize: Metric.title), lines: 12) { tab.send() }
-                .overlay(alignment: .leading) {
-                    if outbox.text.isEmpty {
-                        Text("Message \(agent)").font(.ui(Metric.title)).foregroundStyle(flavour(.overlay0)).allowsHitTesting(false)
-                    }
-                }
+            MessageField(field: field, outbox: outbox, prompt: "Message \(agent)", lines: 12, runner: TaskActions.machine(tab.machine)) { tab.send() }
                 .disabled(tab.sending != nil)
-                .padding(.horizontal, Metric.pad)
-                .padding(.vertical, Metric.gap)
-                .frame(minHeight: Metric.control)
-                .background(flavour(.base), in: .rect(cornerRadius: Metric.control / 2))
-                .foregroundStyle(flavour(.text))
             let empty = outbox.empty || tab.sending != nil
             Button { tab.send() } label: {
                 Image.lucide("arrow-up", size: 18)
