@@ -240,8 +240,10 @@ struct ToolRun: View {
 
     private var tools: [SessionLog.Entry] { entries.filter { $0.kind == "tool" } }
     private var failed: Bool { tools.contains { conversation.results[$0.id]?.error == true } }
-    /// The call still running, which a closed run names so the work shows.
-    private var running: SessionLog.Entry? { tools.last.flatMap { conversation.results[$0.id] == nil ? $0 : nil } }
+    /// Calls with no result yet. An agent may leave one running while it starts the next.
+    private var unfinished: [SessionLog.Entry] { tools.filter { conversation.results[$0.id] == nil } }
+    /// The oldest call still running, which a closed run names so the work shows.
+    private var running: SessionLog.Entry? { unfinished.first }
 
     private var line: String {
         let count = { (names: [String]) in tools.filter { names.contains($0.tool ?? "") }.count }
@@ -257,7 +259,7 @@ struct ToolRun: View {
         ]
         .filter { $0.0 > 0 }
         .map { String(format: $0.0 == 1 ? $0.1 : $0.2, $0.0) }
-        let joined = parts.joined(separator: ", ")
+        let joined = (parts + (unfinished.isEmpty ? [] : ["\(unfinished.count) still running"])).joined(separator: ", ")
         return joined.prefix(1).uppercased() + joined.dropFirst()
     }
 
